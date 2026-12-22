@@ -122,6 +122,18 @@ test('all launcher demos use the full canvas except the portrait Pool table',()=
  }
 });
 
+test('Display scale places the target in surface pixels after taps and resizes',()=>{
+ for(const density of [1,2,3]){
+  const {view}=fixture('display-scale',density,400,200);
+  const [pattern,horizontal,vertical]=view.children;
+  assert.deepEqual([pattern.width,pattern.height],[400*density,200*density]);
+  view.emit('tap',{x:221.3,y:86.8});
+  for(const line of [horizontal,vertical])assert.deepEqual([line.x,line.y],[221,87]);
+  view.emit('resize',{width:900,height:1800});
+  assert.deepEqual([horizontal.x,vertical.y],[450,900]);
+ }
+});
+
 test('Text instructions fit while the ball moves inside its camera dead zone',()=>{
  for(const [width,height] of [[390,844],[1920,1048],[2560,720]]){
  const f=fixture('text',2,width,height);

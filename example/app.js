@@ -42,6 +42,7 @@ var demos = [
 	{ title: 'Cards', start: require('/cards') },
 	{ title: 'Circle solids', start: require('/circles') },
 	{ title: 'Demoscene', start: require('/demoscene') },
+	{ title: L('scale_title'), start: require('/display-scale') },
 	{ title: 'Flappy pig', start: require('/flappy') },
 	{ title: 'Flip', start: require('/flip') },
 	{ title: L('demo_hitbox'), start: require('/hitbox') },

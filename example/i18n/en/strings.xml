@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <resources>
+	<string name="scale_title">Display scale</string>
+	<string name="scale_size">%1$d × %2$d px</string>
+	<string name="scale_tap">Tap anywhere to check alignment</string>
+	<string name="scale_point">x %1$d   y %2$d</string>
 	<string name="demo_camera">Camera</string>
 	<string name="demo_hitbox">Hitbox</string>
 	<string name="demo_particles">Particles</string>
