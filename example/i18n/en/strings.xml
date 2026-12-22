@@ -3,6 +3,17 @@
 	<string name="demo_camera">Camera</string>
 	<string name="demo_hitbox">Hitbox</string>
 	<string name="demo_particles">Particles</string>
+	<string name="motion_title">Motion replay</string>
+	<string name="motion_hint">Pick a mode, then drag the ship</string>
+	<string name="motion_track">Record track</string>
+	<string name="motion_compare">Compare</string>
+	<string name="motion_drag">Drag the ship for four seconds</string>
+	<string name="motion_ghost">Follow the ghost with your ship</string>
+	<string name="motion_rows">CSV captured · %d rows</string>
+	<string name="motion_play">Replay</string>
+	<string name="motion_done">Track saved for replay</string>
+	<string name="motion_error">Could not record. Try again</string>
+	<string name="motion_cross">Ghost · crossed center at %d ms</string>
 	<string name="demo_racing">Racing</string>
 	<string name="demo_text">Text</string>
 </resources>

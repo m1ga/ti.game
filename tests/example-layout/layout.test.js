@@ -213,6 +213,47 @@ test('Bingo Drum preserves ball, launcher and impulse proportions across viewpor
  }
 });
 
+test('Motion replay switches modes, discards stale timers and reuses the saved segment',()=>{
+ const {view,objects,timers,windows}=fixture('motion-replay');
+ const control=title=>objects.find(s=>s.title===title);
+ const [,source,ghost]=view.children;
+ let played=0,compared=0,exported=0;
+ view.beginMotionTrack=s=>s===source;
+ view.motionCrossing=()=>1450;
+ view.motionTrackTime=()=>4000.3;
+ view.splitMotionTrack=(time,keep)=>time===4000.3 && keep ? 'saved' : null;
+ view.playMotionTrack=(s,z,data,duration)=>{
+  assert.deepEqual([s===ghost,z,data,duration],[true,-1,'saved',4000]);
+  played++;
+  return true;
+ };
+ view.startMotionCapture=s=>s===source;
+ view.playMotionCapture=s=>{compared++;return s===ghost;};
+ view.endMotionCapture=save=>{if(save){exported++;return 'header\npose\n';}};
+ control('motion_track').emit('click');
+ timers.shift()();
+ assert.equal(played,1);
+ timers.shift()();
+ assert.equal(control('motion_play').enabled,true);
+ control('motion_play').emit('click');
+ assert.equal(played,2);
+ control('motion_compare').emit('click');
+ timers.shift()(); // cancelled completion of replay
+ timers.shift()();
+ assert.equal(compared,1);
+ timers.shift()();
+ assert.equal(exported,1);
+ control('motion_track').emit('click');
+ view.emit('resize',{width:640,height:960});
+ timers.shift()();
+ assert.equal(played,2);
+ assert.equal(control('motion_play').enabled,false);
+ control('motion_compare').emit('click');
+ windows[0].emit('close');
+ timers.shift()();
+ assert.equal(compared,1);
+});
+
 test('Path ship and Raycast actors fit a short wide canvas',()=>{
  const pathScene=fixture('path',2,2560,720);
  const ship=pathScene.view.children.find(item=>item.sheet?.image==='assets/ship.png');
