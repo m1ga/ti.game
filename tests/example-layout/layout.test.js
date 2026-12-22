@@ -86,6 +86,20 @@ test('Plinko has a continuous chip-sized gap through every staggered peg row',()
  }
 });
 
+test('Angled impacts replays the same launch against two different masses',()=>{
+ const {view,objects}=fixture('push-boxes');
+ const first=view.children.slice();
+ assert.deepEqual(first.map(s=>s.mass),[1,1,1,3]);
+ assert.ok(first[0].velocityX>0 && first[0].velocityX===first[2].velocityX);
+ assert.ok(first.every(s=>s.solidMode==='push' && s.hitboxShape==='rotatedRect' &&
+  s.solidWith.includes(s.collisionGroup)));
+ view.removeAllSprites=()=>{view.children.length=0;};
+ first[0].x=-100;
+ objects.find(s=>s.title==='push_again').emit('click');
+ assert.equal(view.children.length,4);
+ assert.ok(view.children[0].x>0);
+});
+
 test('all sixteen Pool balls start within the vertical felt, with cue below rack',()=>{
  const f=fixture('pool');const {width:W,height:H}=f.surface;
  const balls=f.objects.filter(item=>item.collisionGroup==='ball');assert.equal(balls.length,16);
