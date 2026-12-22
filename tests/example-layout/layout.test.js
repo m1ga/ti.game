@@ -162,6 +162,26 @@ test('Maze leaves room for both HUD labels above and below its tiles',()=>{
  }
 });
 
+test('Sprite lighting keeps the deck between lights and respects lights off during resize',()=>{
+ const {view,objects}=fixture('lighting');
+ const byBlend=mode=>view.children.find(s=>s.blend===mode);
+ const upper=byBlend('lightAccent'),lower=byBlend('light'),deck=byBlend('litCover');
+ assert.ok(lower.zIndex<deck.zIndex && deck.zIndex<upper.zIndex);
+ let target;
+ upper.animate=e=>{target=e;};
+ view.emit('tap',{x:45,y:87});
+ assert.deepEqual([target.x,target.y],[45,87]);
+ const toggle=objects.find(s=>s.title==='light_off');
+ toggle.emit('click');
+ assert.ok(!upper.visible && !lower.visible);
+ view.removeAllSprites=()=>{view.children.length=0;};
+ view.emit('resize',{width:860,height:540});
+ assert.equal(view.children.length,6);
+ assert.ok(!byBlend('light').visible && !byBlend('lightAccent').visible);
+ toggle.emit('click');
+ assert.ok(byBlend('light').visible && byBlend('lightAccent').visible);
+});
+
 test('foreground art fits its vertical space in wide windows',()=>{
  for(const [width,height] of [[390,844],[1920,1048],[2560,1080]]){
   const basic=fixture('basic',2,width,height);

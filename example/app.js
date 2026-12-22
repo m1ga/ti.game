@@ -37,6 +37,7 @@ var demos = [
 	{ title: 'Asteroids', start: require('/asteroids') },
 	{ title: 'Basic demo', start: require('/basic') },
 	{ title: 'Bingo drum', start: require('/drum') },
+	// Tap the meadow to compare litBase and litBody under primary and accent lighting.
 	{ title: 'Blend & flash', start: require('/blend') },
 	{ title: L('demo_camera'), start: require('/camera') },
 	{ title: 'Cards', start: require('/cards') },
@@ -45,6 +46,7 @@ var demos = [
 	{ title: 'Flappy pig', start: require('/flappy') },
 	{ title: 'Flip', start: require('/flip') },
 	{ title: L('demo_hitbox'), start: require('/hitbox') },
+	{ title: L('light_title'), start: require('/lighting') },
 	{ title: 'Maze (A*)', start: require('/maze') },
 	{ title: L('demo_particles'), start: require('/particles') },
 	{ title: 'Path & chain', start: require('/path') },

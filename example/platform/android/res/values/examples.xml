@@ -2,6 +2,10 @@
 <resources>
 	<string name="demo_camera">Camera</string>
 	<string name="demo_hitbox">Hitbox</string>
+	<string name="light_title">Sprite lighting</string>
+	<string name="light_hint">Tap to move the accent light</string>
+	<string name="light_off">Lights off</string>
+	<string name="light_on">Lights on</string>
 	<string name="demo_particles">Particles</string>
 	<string name="demo_racing">Racing</string>
 	<string name="demo_text">Text</string>
