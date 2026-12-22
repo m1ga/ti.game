@@ -21,9 +21,10 @@ function fixture(name, density = 2, width = 1920, height = 1048) {
  const Ti = { Platform: {osname:'iphone',displayCaps:{logicalDensityFactor:density,platformHeight:99999}}, UI: {
   FILL:'fill', createWindow(props) {const win=object(props); windows.push(win); return win;},
   createView(props) {const view=object(props);views.push(view);return view;},
-  createLabel:object, createButton:object, createTextField:object,
+  createLabel:object, createButton:object, createTextField:object, createImageView:object,
   createMatrix2D: () => ({scale:(x,y)=>({x,y})})
  }};
+ Ti.App=object({});
  const Game = new Proxy({}, {get(target,key) {
   return props => {
    const value=object({...props, kind:key});
