@@ -172,6 +172,15 @@
 			layers:(NSArray<TGTileLayer *> *)layers;
 - (void)remove:(TGSprite *)sprite;
 - (void)clear;
+- (BOOL)beginMotionTrack:(TGSprite *)sprite capacity:(int)capacity;
+- (double)motionTrackTime;
+- (double)motionCrossing:(double)x y:(double)y dx:(double)dx dy:(double)dy radius:(double)radius since:(double)since;
+- (NSString *)splitMotionTrack:(double)time keep:(BOOL)keep;
+- (BOOL)playMotionTrack:(TGSprite *)target offset:(int)offset encoded:(NSString *)encoded duration:(int)duration;
+- (void)endMotionTrack;
+- (BOOL)startMotionCapture:(TGSprite *)source capacity:(int)capacity;
+- (BOOL)playMotionCapture:(TGSprite *)target zOffset:(int)offset;
+- (NSString *)endMotionCapture:(BOOL)exportTrace;
 - (void)markZOrderDirty;
 
 - (void)addEmitter:(TGParticleEmitter *)emitter;
