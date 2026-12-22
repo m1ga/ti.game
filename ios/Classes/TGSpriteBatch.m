@@ -8,6 +8,12 @@
 
 TGBlendMode TGBlendModeFromString(NSString *value)
 {
+	if ([@"lightAccent" isEqualToString:value]) return TGBlendModeLightAccent;
+	if ([@"litBody" isEqualToString:value]) return TGBlendModeLitBody;
+	if ([@"litBase" isEqualToString:value]) return TGBlendModeLitBase;
+	if ([@"light" isEqualToString:value]) return TGBlendModeLight;
+	if ([@"litCover" isEqualToString:value]) return TGBlendModeLitCover;
+	if ([@"lit" isEqualToString:value]) return TGBlendModeLit;
 	if ([@"add" isEqualToString:value]) {
 		return TGBlendModeAdd;
 	}
@@ -23,6 +29,12 @@ TGBlendMode TGBlendModeFromString(NSString *value)
 NSString *TGBlendModeName(TGBlendMode mode)
 {
 	switch (mode) {
+		case TGBlendModeLightAccent: return @"lightAccent";
+		case TGBlendModeLitBody: return @"litBody";
+		case TGBlendModeLitBase: return @"litBase";
+		case TGBlendModeLight: return @"light";
+		case TGBlendModeLitCover: return @"litCover";
+		case TGBlendModeLit: return @"lit";
 		case TGBlendModeAdd:
 			return @"add";
 		case TGBlendModeMultiply:
@@ -220,6 +232,8 @@ static inline float snapToPixel(TGSprite *s, float value, float origin, float sc
 
 - (void)setBlendMode:(TGBlendMode)mode
 {
+	if (mode == TGBlendModeLightAccent && !_maskPass) mode = TGBlendModeLight;
+	if (mode == TGBlendModeLitCover && !_maskPass) mode = TGBlendModeLit;
 	if (mode == _blendMode) {
 		return;
 	}
@@ -372,7 +386,8 @@ static inline float snapToPixel(TGSprite *s, float value, float origin, float sc
 				 x1:x1 y1:y1 u1:u1 v1:v0
 				 x2:x2 y2:y2 u2:u0 v2:v1
 				 x3:x3 y3:y3 u3:u1 v3:v1
-				  r:s.tintR * alpha g:s.tintG * alpha b:s.tintB * alpha a:alpha];
+				  r:(_maskPass ? alpha : s.tintR * alpha) g:(_maskPass ? alpha : s.tintG * alpha)
+				  b:(_maskPass ? alpha : s.tintB * alpha) a:alpha];
 
 	// Flash: the silhouette shader stamps a solid-color copy of the
 	// frame on top, fading out as flashRemaining runs down — reads as
@@ -589,13 +604,22 @@ static inline float *putVertex(float *v, float x, float y, float u, float uv,
 			   x3:(float)x3 y3:(float)y3 u3:(float)u3 v3:(float)v3
 				r:(float)r g:(float)g b:(float)b a:(float)a
 {
+	// A negative vertex alpha marks the top of the artwork. The vertex
+	// shader restores opacity before interpolation. No extra buffer or
+	// per-frame uniforms, including for mirrored frames in an atlas.
+	BOOL body = _blendMode == TGBlendModeLitBody;
+	float top = (body || _blendMode == TGBlendModeLitBase) && v0 < v2 ? -a : a;
+	float bottom = (body || _blendMode == TGBlendModeLitBase) && v0 > v2 ? -a : a;
+	// Pack the horizontal coordinate outside the [0,1] opacity range.
+	float rightTop = body ? (top < 0 ? top - 2 : top + 2) : top;
+	float rightBottom = body ? (bottom < 0 ? bottom - 2 : bottom + 2) : bottom;
 	float *v = _vertices + _quadCount * kVerticesPerQuad * kFloatsPerVertex;
-	v = putVertex(v, x0, y0, u0, v0, r, g, b, a);
-	v = putVertex(v, x1, y1, u1, v1, r, g, b, a);
-	v = putVertex(v, x2, y2, u2, v2, r, g, b, a);
-	v = putVertex(v, x1, y1, u1, v1, r, g, b, a);
-	v = putVertex(v, x3, y3, u3, v3, r, g, b, a);
-	putVertex(v, x2, y2, u2, v2, r, g, b, a);
+	v = putVertex(v, x0, y0, u0, v0, r, g, b, top);
+	v = putVertex(v, x1, y1, u1, v1, r, g, b, rightTop);
+	v = putVertex(v, x2, y2, u2, v2, r, g, b, bottom);
+	v = putVertex(v, x1, y1, u1, v1, r, g, b, rightTop);
+	v = putVertex(v, x3, y3, u3, v3, r, g, b, rightBottom);
+	putVertex(v, x2, y2, u2, v2, r, g, b, bottom);
 	_quadCount++;
 }
 
@@ -629,7 +653,21 @@ static inline float *putVertex(float *v, float x, float y, float u, float uv,
 	NSUInteger offset = _bufferOffset;
 	_bufferOffset += (byteCount + 255) & ~(NSUInteger)255;
 	memcpy((uint8_t *)buffer.contents + offset, _vertices, byteCount);
-	[_encoder setRenderPipelineState:[_context spritePipelineWithBlend:_blendMode silhouette:_silhouette]];
+	TGBlendMode mode = _blendMode;
+	if (mode == TGBlendModeLitBase || mode == TGBlendModeLitBody) mode = TGBlendModeLit;
+	// White silhouettes store primary coverage in RGB as well as alpha.
+	BOOL coverage = _maskPass && mode == TGBlendModeLight;
+	if (coverage) mode = TGBlendModeNormal;
+	if (mode == TGBlendModeLight || mode == TGBlendModeLit) {
+		if (!_lightMask || _silhouette) mode = TGBlendModeNormal;
+		else if (mode == TGBlendModeLit) {
+			float lighting[] = {_screenProjection[0] * 0.5f, -_screenProjection[5] * 0.5f,
+				_blendMode == TGBlendModeLitBase ? 1.0f : _blendMode == TGBlendModeLitBody ? 2.0f : 0.0f, 0.0f};
+			[_encoder setFragmentTexture:_lightMask atIndex:1];
+			[_encoder setFragmentBytes:lighting length:sizeof(lighting) atIndex:0];
+		}
+	}
+	[_encoder setRenderPipelineState:[_context spritePipelineWithBlend:mode silhouette:(_silhouette || coverage)]];
 	[_encoder setVertexBuffer:buffer offset:offset atIndex:0];
 	[_encoder setVertexBytes:_screenSpace ? _screenProjection : _projection length:16 * sizeof(float) atIndex:1];
 	[_encoder setFragmentTexture:_currentTexture.texture atIndex:0];

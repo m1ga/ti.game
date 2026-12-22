@@ -26,6 +26,7 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 	private final KrollProxy viewProxy; // fires 'resize', 'performance'
 	private final SpriteBatch batch = new SpriteBatch();
 	private final TextureManager textures = new TextureManager();
+	private PostEffect lightMask;
 	private final PostEffect postEffect = new PostEffect();
 	private final ScreenOverlay overlay = new ScreenOverlay();
 	private final FrameStats stats; // scene.stats — the proxy toggles it
@@ -86,6 +87,7 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 		// A new context means every texture and shader is gone
 		textures.invalidateAll();
 		batch.createGLResources();
+		lightMask = new PostEffect();
 		postEffect.createGLResources();
 		lastFrameNanos = 0;
 		stats.reset();
@@ -125,6 +127,7 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 	 */
 	private boolean inView(Sprite s, float left, float top, float right, float bottom)
 	{
+		if (!s.visible || !(s.effectiveOpacity() > 0f)) return false;
 		float w = s.drawWidth() * Math.abs(s.scaleX);
 		float h = s.drawHeight() * Math.abs(s.scaleY);
 		float rx = Math.max(s.anchorX, 1f - s.anchorX) * w;
@@ -139,6 +142,19 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 		float x = batch.parallaxX(s);
 		float y = batch.parallaxY(s);
 		return x + r >= left && x - r <= right && y + r >= top && y - r <= bottom;
+	}
+
+	private static boolean isLightSource(int mode)
+	{
+		return mode == SpriteBatch.BLEND_LIGHT || mode == SpriteBatch.BLEND_LIGHT_ACCENT;
+	}
+
+	private void beginWorld(float left, float top, float scale, float visibleW)
+	{
+		batch.begin(projection, screenProjection, left, top, scale,
+			scene.cameraX + scene.shakeOffsetX, scene.cameraY + scene.shakeOffsetY);
+		batch.setWorldWrapX(scene.worldWrapXEnabled, scene.worldWrapMinX,
+			scene.worldWrapMaxX, left + visibleW * 0.5f);
 	}
 
 	@Override
@@ -226,8 +242,12 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 		if (measuring) {
 			phaseStart = System.nanoTime();
 		}
+		boolean hasLight = false;
 		for (Sprite s : sprites) {
 			ensureSheetLoaded(s.sheet);
+			if (!hasLight && isLightSource(s.blendMode) && inView(s, left, top, right, bottom)) {
+				hasLight = true;
+			}
 		}
 		for (ParticleEmitter e : emitters) {
 			ensureSheetLoaded(e.sheet);
@@ -245,10 +265,31 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 
 		// Camera travel (position + shake, without the zoom-centering term)
 		// — the share of it that parallax sprites give back at draw time
-		batch.begin(projection, screenProjection, left, top, scale,
-			scene.cameraX + scene.shakeOffsetX, scene.cameraY + scene.shakeOffsetY);
-		batch.setWorldWrapX(scene.worldWrapXEnabled, scene.worldWrapMinX,
-			scene.worldWrapMaxX, left + visibleW * 0.5f);
+		int maskCalls = 0, maskSwitches = 0;
+		int mw = (surfaceWidth + 3) / 4, mh = (surfaceHeight + 3) / 4;
+		batch.setLightMask(0, 0, 0);
+		if (hasLight && lightMask.begin(mw, mh)) {
+			GLES20.glViewport(0, 0, mw, mh);
+			GLES20.glClearColor(0, 0, 0, 0);
+			GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+			beginWorld(left, top, scale, visibleW);
+			batch.maskPass = true;
+			for (Sprite s : sprites) {
+				int mode = s.blendMode;
+				if ((isLightSource(mode) || mode == SpriteBatch.BLEND_LIT_COVER)
+						&& inView(s, left, top, right, bottom)) {
+					batch.draw(s);
+				}
+			}
+			batch.end();
+			batch.maskPass = false;
+			maskCalls = batch.drawCalls;
+			maskSwitches = batch.textureSwitches;
+			int texture = lightMask.endCapture();
+			GLES20.glViewport(0, 0, surfaceWidth, surfaceHeight);
+			batch.setLightMask(texture, surfaceWidth, surfaceHeight);
+		}
+		beginWorld(left, top, scale, visibleW);
 		// Skid marks slot between background (zIndex <= 0, e.g. the track)
 		// and foreground sprites (the car), so they overlay the road but
 		// stay under whatever drives across them. Emitters merge into the
@@ -274,7 +315,7 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 			while (nextRope < ropes.size() && ropes.get(nextRope).zIndex < s.zIndex) {
 				ropes.get(nextRope++).draw(batch);
 			}
-			if (s.visible && s.effectiveOpacity() > 0f && inView(s, left, top, right, bottom)) {
+			if (inView(s, left, top, right, bottom)) {
 				visibleSprites++;
 				batch.draw(s);
 			}
@@ -309,8 +350,8 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 		// reporting its own cost back to itself.
 		if (measuring) {
 			stats.batchMs = (System.nanoTime() - phaseStart) / 1_000_000.0;
-			stats.drawCalls = batch.drawCalls + (effectActive ? 1 : 0);
-			stats.textureSwitches = batch.textureSwitches;
+			stats.drawCalls = maskCalls + batch.drawCalls + (effectActive ? 1 : 0);
+			stats.textureSwitches = maskSwitches + batch.textureSwitches;
 			stats.sprites = sprites.size();
 			stats.visibleSprites = visibleSprites;
 			stats.emitters = emitters.size();
