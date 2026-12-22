@@ -32,6 +32,8 @@ targets:
       - path: ../../ios/Classes
         includes:
           - TGScene.m
+          - TGBroadphase.m
+          - TGGlowMaskCache.m
           - TGSceneRenderer.m
           - TGDefaultFont.m
           - TGFrameStats.m
