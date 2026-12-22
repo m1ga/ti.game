@@ -268,6 +268,10 @@ public class SpriteProxy extends KrollProxy implements Sprite.SpriteEventListene
 		if (options.containsKey("carMode")) {
 			sprite.carMode = TiConvert.toBoolean(options.get("carMode"), false);
 		}
+		if (options.containsKey("wheelContacts")) setWheelContacts(options.get("wheelContacts"));
+		if (options.containsKey("gearSpeeds")) {
+			setGearSpeeds(options.get("gearSpeeds"));
+		}
 		if (options.containsKey("enginePower")) {
 			sprite.enginePower = TiConvert.toFloat(options.get("enginePower"), sprite.enginePower);
 		}
@@ -276,6 +280,15 @@ public class SpriteProxy extends KrollProxy implements Sprite.SpriteEventListene
 		}
 		if (options.containsKey("turnRate")) {
 			sprite.turnRate = TiConvert.toFloat(options.get("turnRate"), sprite.turnRate);
+		}
+		if (options.containsKey("wheelbase")) {
+			setWheelbase(options.get("wheelbase"));
+		}
+		if (options.containsKey("maxSteeringAngle")) {
+			setMaxSteeringAngle(options.get("maxSteeringAngle"));
+		}
+		if (options.containsKey("maxLateralAcceleration")) {
+			setMaxLateralAcceleration(options.get("maxLateralAcceleration"));
 		}
 		if (options.containsKey("grip")) {
 			sprite.grip = TiConvert.toFloat(options.get("grip"), sprite.grip);
@@ -1016,6 +1029,83 @@ public class SpriteProxy extends KrollProxy implements Sprite.SpriteEventListene
 	public void setCarMode(boolean value)
 	{
 		sprite.carMode = value;
+		if (!value) {
+			sprite.gear = 0;
+			sprite.engineRpm = sprite.gearSpeeds == null ? 0 : 900;
+		}
+	}
+
+	@Kroll.setProperty
+	public void setWheelContacts(Object value)
+	{
+		if (!(value instanceof Object[])) return;
+		Object[] input = (Object[]) value;
+		if (input.length != 16 && input.length != 0) return;
+		float[] contacts = new float[input.length];
+		for (int n = 0; n < input.length; n++) {
+			if (!(input[n] instanceof Number)) return;
+			float f = ((Number) input[n]).floatValue();
+			if (!Float.isFinite(f) || f < 0 || f > 10) return;
+			contacts[n] = f;
+		}
+		sprite.wheelContacts = contacts.length == 0 ? null : contacts;
+	}
+
+	@Kroll.getProperty
+	public Object[] getWheelContacts()
+	{
+		float[] values = sprite.wheelContacts;
+		Object[] result = new Object[values == null ? 0 : values.length];
+		for (int n = 0; n < result.length; n++) result[n] = values[n];
+		return result;
+	}
+
+	@Kroll.setProperty
+	public void setGearSpeeds(Object value)
+	{
+		if (!(value instanceof Object[])) {
+			return;
+		}
+		Object[] input = (Object[]) value;
+		float[] speeds = new float[input.length];
+		float previous = 0f;
+		for (int i = 0; i < input.length; i++) {
+			if (!(input[i] instanceof Number)) {
+				return;
+			}
+			float speed = ((Number) input[i]).floatValue();
+			if (!Float.isFinite(speed) || speed <= previous) {
+				return;
+			}
+			speeds[i] = speed;
+			previous = speed;
+		}
+		sprite.gearSpeeds = speeds.length == 0 ? null : speeds;
+		sprite.gear = 0;
+		sprite.engineRpm = speeds.length == 0 ? 0 : 900;
+	}
+
+	@Kroll.getProperty
+	public Object[] getGearSpeeds()
+	{
+		float[] speeds = sprite.gearSpeeds;
+		Object[] result = new Object[speeds == null ? 0 : speeds.length];
+		for (int i = 0; i < result.length; i++) {
+			result[i] = speeds[i];
+		}
+		return result;
+	}
+
+	@Kroll.getProperty
+	public int getGear()
+	{
+		return sprite.carMode && sprite.gearSpeeds != null ? sprite.gear : 0;
+	}
+
+	@Kroll.getProperty
+	public int getEngineRpm()
+	{
+		return sprite.carMode && sprite.gearSpeeds != null ? sprite.engineRpm : 0;
 	}
 
 	@Kroll.getProperty
@@ -1076,6 +1166,57 @@ public class SpriteProxy extends KrollProxy implements Sprite.SpriteEventListene
 	public void setTurnRate(float value)
 	{
 		sprite.turnRate = value;
+	}
+
+	@Kroll.getProperty
+	public float getWheelbase()
+	{
+		return sprite.wheelbase;
+	}
+
+	@Kroll.setProperty
+	public void setWheelbase(Object value)
+	{
+		if (value instanceof Number) {
+			float base = ((Number) value).floatValue();
+			if (Float.isFinite(base) && base >= 0f) {
+				sprite.wheelbase = base;
+			}
+		}
+	}
+
+	@Kroll.getProperty
+	public float getMaxSteeringAngle()
+	{
+		return sprite.maxSteeringAngle;
+	}
+
+	@Kroll.setProperty
+	public void setMaxSteeringAngle(Object value)
+	{
+		if (value instanceof Number) {
+			float angle = ((Number) value).floatValue();
+			if (angle >= 0f && angle < 90f) {
+				sprite.maxSteeringAngle = angle;
+			}
+		}
+	}
+
+	@Kroll.getProperty
+	public float getMaxLateralAcceleration()
+	{
+		return sprite.maxLateralAcceleration;
+	}
+
+	@Kroll.setProperty
+	public void setMaxLateralAcceleration(Object value)
+	{
+		if (value instanceof Number) {
+			float limit = ((Number) value).floatValue();
+			if (Float.isFinite(limit) && limit >= 0f) {
+				sprite.maxLateralAcceleration = limit;
+			}
+		}
 	}
 
 	@Kroll.getProperty
