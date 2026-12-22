@@ -1,0 +1,162 @@
+"""Compile the real contact solver on both platforms with two candidate bodies.
+The fixture replaces the grid, geometry accessors and event sink, not the SAT or impulses.
+"""
+from pathlib import Path
+import platform
+import subprocess
+import tempfile
+from test_linear_damping import method
+
+cases = """
+  a.obbHitbox = b.obbHitbox = YES;
+  a.visible = b.visible = YES;
+  a.mass = b.mass = 1;
+  a.solidMode = b.solidMode = 2;
+  b.taggedIndex = 1;
+  a.restitution = 1;
+  a.velocityY = 100;
+  b.y = 48;
+  STEP
+  assert(CLOSE(b.y-a.y,52) && CLOSE(a.velocityY,0) && CLOSE(b.velocityY,100));
+  a.x = a.y = b.y = 0;
+  b.x = 30;
+  a.velocityX = 30;
+  b.velocityY = 10;
+  STEP
+  assert(CLOSE(b.x-a.x,31) && CLOSE(b.velocityX,30) && CLOSE(b.velocityY,10));
+  a.angle = b.angle = 1.57079633f;
+  a.x = 0; b.x = 49;
+  a.velocityX = 100; b.velocityX = -100;
+  STEP
+  assert(CLOSE(b.x-a.x,52) && CLOSE(b.velocityX,100) && CLOSE(a.velocityX,-100));
+  b.angle = 0;
+  a.x = 0; b.x = 40;
+  STEP
+  assert(CLOSE(b.x-a.x,41.5f));
+  b.x = 45;
+  a.x = 0;
+  STEP
+  assert(CLOSE(b.x,45) && CLOSE(a.x,0));
+  // Oblique contact with a 1:3 mass ratio. The lighter box moves
+  // three times as far and the tangential velocity stays unchanged.
+  a.mass = 1; b.mass = 3;
+  a.angle = b.angle = .7853981634f;
+  a.x = a.y = 0; b.x = b.y = 19.091883f;
+  a.velocityX = 80; a.velocityY = 40; b.velocityX = b.velocityY = 0;
+  STEP
+  assert(CLOSE(a.x,-2.12132f) && CLOSE(b.x,19.79899f));
+  assert(CLOSE(a.velocityX,-10) && CLOSE(a.velocityY,-50) && CLOSE(b.velocityX,30) && CLOSE(b.velocityY,30));
+  a.mass = b.mass = 1;
+  a.x = a.y = b.y = 0; b.x = 20;
+  b.obbHitbox = NO; b.circleHitbox = YES;
+  STEP
+  assert(CLOSE(b.x-a.x,20));
+  a.obbHitbox = b.obbHitbox = NO;
+  a.circleHitbox = b.circleHitbox = YES;
+  b.x = 29;
+  STEP
+  assert(CLOSE(b.x-a.x,31));
+  b.solidMode = 0;
+  b.x = 29; a.x = 0;
+  STEP
+  assert(CLOSE(b.x-a.x,29));
+"""
+
+java = """
+import java.util.*;
+class Push {
+ static class Sprite {
+  static final int SOLID_PUSH=2;
+  int taggedIndex,solidMode;
+  boolean visible,obbHitbox,circleHitbox;
+  String collisionGroup="car";
+  Set<String> solidWith=Collections.singleton("car");
+  float x,y,velocityX,velocityY,mass,restitution,angle;
+  void hitCenter(float[] p){p[0]=x;p[1]=y;}
+  float hitRadius(){return 15.5f;}
+  void hitBox(float[] p){hitCenter(p); p[2]=15.5f;p[3]=26;p[4]=angle;}
+ }
+ float[] centerA=new float[2],centerB=new float[2],boxA=new float[5],boxB=new float[5],
+         contact=new float[3],satAxes=new float[8];
+ float MIN_MASS=.001f,SLOP=.5f;
+ List<Sprite> tagged;
+ Push broadphase=this;
+ List<Sprite> queryShape(Sprite a){return tagged;}
+ float periodicOffsetX(Sprite a,Sprite b){return 0;}
+ void shiftedHitCenter(Sprite b,float off,float[] p){b.hitCenter(p);}
+ void shiftedHitBox(Sprite b,float off,float[] p){b.hitBox(p);}
+ void dispatchBilateralSolidImpact(Sprite a,Sprite b,float x,float y,float e){}
+ static boolean CLOSE(float a,float b){return Math.abs(a-b)<.001;}
+ METHODS
+ public static void main(String[] args){
+  Push scene=new Push();
+  Sprite a=new Sprite(),b=new Sprite();
+  scene.tagged=Arrays.asList(a,b);
+  CASES
+ }
+}
+"""
+
+objc = """
+#import <Foundation/Foundation.h>
+#define TGMinMass .001f
+#define TGSlop .5f
+#define TGSolidPush 2
+#define CLOSE(a,b) (fabsf((a)-(b))<.001f)
+@interface TGSprite : NSObject
+@property int taggedIndex,solidMode;
+@property BOOL visible,obbHitbox,circleHitbox;
+@property float x,y,velocityX,velocityY,mass,restitution,angle;
+@end
+@implementation TGSprite
+- (NSSet *)solidWith{return [NSSet setWithObject:@"car"];}
+- (NSString *)collisionGroup{return @"car";}
+- (void)hitCenter:(float *)p{p[0]=_x;p[1]=_y;}
+- (float)hitRadius{return 15.5f;}
+- (void)hitBox:(float *)p{[self hitCenter:p];p[2]=15.5f;p[3]=26;p[4]=_angle;}
+@end
+@interface Push : NSObject {
+ float _centerA[2],_centerB[2],_boxA[5],_boxB[5],_contact[3],_satAxes[8];
+ __weak Push *_broadphase;
+}
+@property (strong) NSArray *tagged;
+@end
+@implementation Push
+- (NSArray *)queryShape:(TGSprite *)a{return _tagged;}
+- (float)periodicOffsetFrom:(TGSprite *)a to:(TGSprite *)b{return 0;}
+- (void)shiftedHitCenter:(TGSprite *)b offsetX:(float)x out:(float *)p{[b hitCenter:p];}
+- (void)shiftedHitBox:(TGSprite *)b offsetX:(float)x out:(float *)p{[b hitBox:p];}
+- (void)dispatchBilateralSolidImpactFor:(TGSprite *)a with:(TGSprite *)b normalX:(float)x normalY:(float)y restitution:(float)e{}
+METHODS
+- (void)run {
+ _broadphase=self;
+ TGSprite *a=[TGSprite new], *b=[TGSprite new];
+ _tagged=@[a,b];
+ CASES
+}
+@end
+int main(){@autoreleasepool{[[Push new] run];}return 0;}
+"""
+
+def run():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        methods = '\n'.join(method('android/src/ti/game/engine/Scene.java', sig) for sig in (
+            'private boolean obbVsObb(', 'private boolean boxContact(', 'private boolean bilateralPair(', 'private void resolveBilateralPairs('))
+        checks = cases.replace('STEP','scene.resolveBilateralPairs(scene.tagged);').replace('YES','true').replace('NO','false')
+        (root/'Push.java').write_text(java.replace('METHODS',methods).replace('CASES',checks))
+        subprocess.run(['javac','Push.java'],cwd=root,check=True)
+        subprocess.run(['java','-ea','Push'],cwd=root,check=True)
+        print('Java: 9 push cases passed')
+        if platform.system() != 'Darwin':
+            return
+        methods = '\n'.join(method('ios/Classes/TGScene.m', sig) for sig in (
+            '- (BOOL)obb:', '- (BOOL)boxContact:', '- (BOOL)isBilateralPair:', '- (void)resolveBilateralPairs:'))
+        checks = cases.replace('STEP','[self resolveBilateralPairs:_tagged];')
+        (root/'Push.m').write_text(objc.replace('METHODS',methods).replace('CASES',checks))
+        subprocess.run(['clang','-fobjc-arc','-framework','Foundation','Push.m','-o','push'],cwd=root,check=True)
+        subprocess.run(['./push'],cwd=root,check=True)
+        print('Objective-C: 9 push cases passed')
+
+if __name__ == '__main__':
+    run()

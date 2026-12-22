@@ -268,9 +268,9 @@ public class Sprite
 	//   CONTAIN — inward circular boundary: circles matched to it are kept
 	//             *inside* its circumference instead of outside (drums,
 	//             bowls, lottery cages). Circle-on-circle only.
-	//   PUSH    — a body in its own right: a matched circle and this one
+	//   PUSH    — a body in its own right: a matched body and this one
 	//             share the separation and exchange momentum along the
-	//             contact normal (equal masses). Circle-on-circle only.
+	//             contact normal by inverse mass. Circle pairs or OBB pairs.
 	public static final int SOLID_BLOCK = 0;
 	public static final int SOLID_CONTAIN = 1;
 	public static final int SOLID_PUSH = 2;
