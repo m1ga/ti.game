@@ -164,8 +164,7 @@ static void TGRebootAppWithGameViewShutdown(id app, SEL command)
 		// The surface is in drawable pixels; the HUD sizes itself in points
 		// so it reads the same at 1x and on a 3x Retina drawable
 		_renderer.screenScale = (float)_metalView.contentScaleFactor;
-		// Touches must be scaled by the drawable's actual scale, not the
-		// screen's — the Metal view renders at 1x in the simulator
+		// Keep input in drawable pixels, including after a move between displays.
 		_touchController = [[TGTouchController alloc]
 			initWithScene:scene
 				viewProxy:self.proxy

@@ -597,6 +597,25 @@ static void *NativeIvar(id object, const char *name)
 	[self pixelX:48 y:48 r:0 g:255 b:0];
 }
 
+- (void)testDrawableFollowsDisplayScaleOnLayout
+{
+	TGScene *scene = [TGScene new];
+	TGSceneRenderer *renderer = [[TGSceneRenderer alloc] initWithScene:scene viewProxy:nil];
+	TGMetalView *view = [[TGMetalView alloc] initWithFrame:CGRectMake(0, 0, 80, 40) renderer:renderer];
+	CAMetalLayer *layer = (CAMetalLayer *)view.layer;
+	CGFloat scale = UIScreen.mainScreen.scale;
+	XCTAssertEqualWithAccuracy(view.contentScaleFactor, scale, .001);
+	XCTAssertEqualWithAccuracy(layer.contentsScale, scale, .001);
+	XCTAssertEqualWithAccuracy(renderer.screenScale, scale, .001);
+	XCTAssertEqual(layer.drawableSize.width, 80 * scale);
+	XCTAssertEqual(layer.drawableSize.height, 40 * scale);
+	view.bounds = CGRectMake(0, 0, 111.5, 61.5);
+	[view setNeedsLayout];
+	[view layoutIfNeeded];
+	XCTAssertEqual(layer.drawableSize.width, floor(111.5 * scale));
+	XCTAssertEqual(layer.drawableSize.height, floor(61.5 * scale));
+}
+
 - (void)testChangingDisplayScaleUpdatesTouchCoordinatesAndSlop
 {
 	TGScene *scene = [TGScene new];
