@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<resources>
+	<string name="demo_camera">Camera</string>
+	<string name="demo_hitbox">Hitbox</string>
+	<string name="demo_particles">Particles</string>
+	<string name="demo_racing">Racing</string>
+	<string name="demo_text">Text</string>
+</resources>

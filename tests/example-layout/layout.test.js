@@ -38,6 +38,7 @@ function fixture(name, density = 2, width = 1920, height = 1048) {
   const module={exports:{}};
   vm.runInNewContext(fs.readFileSync(path.join(root,file+'.js'),'utf8'), {
    module,exports:module.exports,Ti, require(id) { if(id==='ti.game')return Game;if(id==='/backnav')return name==='inputmap'?load('backnav'):()=>{};return load(id.slice(1));},
+   L:key=>key,String:Object.assign(value=>String(value),{format:key=>key}),
    setTimeout:()=>0,clearTimeout:()=>{},setInterval:()=>0,clearInterval:()=>{},Math,Date,console
   }, {filename:file+'.js'});
   return module.exports;
@@ -107,7 +108,9 @@ test('Tile Map keeps a readable walker scale and moves HUD after window resizing
 test('all launcher demos use the full canvas except the portrait Pool table',()=>{
  const launcher=fs.readFileSync(path.join(root,'app.js'),'utf8');
  const names=Array.from(launcher.matchAll(/start: require\('\/([^']+)'\)/g),match=>match[1]).filter(name=>name!=='inputmap');
- assert.equal(names.length,35);
+ const demos=fs.readdirSync(root).filter(file=>file.endsWith('.js') && file!=='inputmap.js' && file!=='backnav.js' &&
+  fs.readFileSync(path.join(root,file),'utf8').includes("require('/backnav')"));
+ assert.deepEqual(names.map(name=>name+'.js').sort(),demos.sort());
  for(const name of names)for(const [width,height] of [[320,480],[390,844],[768,1024],[1920,1048],[2560,1080],[640,1600]]){
   const f=fixture(name,2,width,height);
   for(const item of f.view.children){

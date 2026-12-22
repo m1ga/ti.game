@@ -1075,8 +1075,15 @@ Run the Android launcher with `ti build -p android --sdk 13.4.1.GA` from
 `android/` (executes `example/app.js` on a device/emulator). For Apple, build
 the module and copy `example/` into a Classic Titanium app's `Resources/`,
 register the `iphone` module and add the indirect-input plist setting above
-when testing a mouse. Configurable Input is listed on Mac only; mobile devices
-show the 34 touch-ready demos.
+when testing a mouse. Configurable Input is listed on Mac only. Mobile
+devices show the touch-ready examples in `example/app.js`.
+
+In a Classic host, place `example/i18n/` at the project root as `i18n/`
+so Titanium can resolve the English menu and demo strings. The Android
+module runner uses `example/platform/android/res/values/examples.xml`.
+Keep that resource in sync with `example/i18n/en/strings.xml`.
+Run the launcher layout check with
+`node --test --test-name-pattern='all launcher demos' tests/example-layout/layout.test.js`.
 
 ## Names and percentages
 
