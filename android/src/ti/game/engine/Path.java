@@ -11,7 +11,7 @@ import java.util.Arrays;
  */
 public class Path
 {
-	// Sample points per rounded corner (excluding the entry/exit points)
+	// Segments per rounded corner
 	private static final int SMOOTH_STEPS = 6;
 
 	public final float[] xs;
@@ -23,16 +23,18 @@ public class Path
 	// cumulative[i] = path length from the start to point i; for loops the
 	// closing segment back to point 0 exists only in totalLength.
 	private final float[] cumulative;
+	private final float[] tangents; // interleaved x,y only for rotating, rounded paths
 	public final float totalLength;
 
 	// Progress cursor, GL thread only
 	private float distance = 0f;
 	private int segment = 0;
 
-	private Path(float[] xs, float[] ys, boolean loop, boolean rotate, float speed)
+	private Path(float[] xs, float[] ys, float[] tangents, boolean loop, boolean rotate, float speed)
 	{
 		this.xs = xs;
 		this.ys = ys;
+		this.tangents = tangents;
 		this.loop = loop;
 		this.rotate = rotate;
 		this.speed = speed;
@@ -79,15 +81,16 @@ public class Path
 			return null;
 		}
 		if (smoothing <= 0f || n < 3) {
-			return new Path(Arrays.copyOf(px, n), Arrays.copyOf(py, n), loop, rotate, speed);
+			return new Path(Arrays.copyOf(px, n), Arrays.copyOf(py, n), null, loop, rotate, speed);
 		}
 
 		// Corner rounding: cut into both adjacent segments by the radius
 		// and bridge the gap with a quadratic Bezier through the corner.
 		int corners = loop ? n : n - 2;
-		int capacity = n + corners * (SMOOTH_STEPS + 1);
+		int capacity = (loop ? 0 : 2) + corners * (SMOOTH_STEPS + 1);
 		float[] sx = new float[capacity];
 		float[] sy = new float[capacity];
+		float[] tangents = rotate ? new float[2 * capacity] : null;
 		int count = 0;
 		if (!loop) {
 			sx[count] = px[0];
@@ -113,6 +116,11 @@ public class Path
 				float u = 1f - t;
 				sx[count] = u * u * ax + 2f * u * t * cx + t * t * bx;
 				sy[count] = u * u * ay + 2f * u * t * cy + t * t * by;
+				if (tangents != null) {
+					// The quadratic's derivative is linear. Its scale does not affect heading.
+					tangents[2 * count] = u * (cx - ax) + t * (bx - cx);
+					tangents[2 * count + 1] = u * (cy - ay) + t * (by - cy);
+				}
 				count++;
 			}
 		}
@@ -121,7 +129,7 @@ public class Path
 			sy[count] = py[n - 1];
 			count++;
 		}
-		return new Path(Arrays.copyOf(sx, count), Arrays.copyOf(sy, count), loop, rotate, speed);
+		return new Path(sx, sy, tangents, loop, rotate, speed);
 	}
 
 	/**
@@ -157,7 +165,18 @@ public class Path
 		float y1 = ys[(segment + 1) % n];
 		out[0] = x0 + (x1 - x0) * t;
 		out[1] = y0 + (y1 - y0) * t;
-		out[2] = (float) Math.toDegrees(Math.atan2(x1 - x0, -(y1 - y0)));
+		float dx = x1 - x0, dy = y1 - y0;
+		if (tangents != null) {
+			int a = 2 * segment, b = 2 * ((segment + 1) % n);
+			float tx = (1f - t) * tangents[a] + t * tangents[b];
+			float ty = (1f - t) * tangents[a + 1] + t * tangents[b + 1];
+			// At an open endpoint or a reversal the tangent can vanish.
+			if (tx != 0f || ty != 0f) {
+				dx = tx;
+				dy = ty;
+			}
+		}
+		out[2] = (float) Math.toDegrees(Math.atan2(dx, -dy));
 		return finished;
 	}
 
