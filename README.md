@@ -135,45 +135,70 @@ asteroids demos.
 
 ### Try a motion recording
 
-Open **Motion replay**. Tap **Record track** and drag the ship for four
-seconds. Cross the middle of the view from left to right to see the latest
-crossing time. Follow the cyan ghost, then tap **Replay** to use the saved
-segment again. The example keeps it in memory until resize or close. Store
-the returned string and duration together to replay it in another session.
+Open **Motion replay** and drag the ship. Release it to watch a cyan
+ghost retrace your flight. Cross the middle of the view from left to
+right to see the latest crossing time. Tap **Replay** to watch the last
+saved flight again, or drag to interrupt playback and record a new one.
+A tap alone leaves the recording intact.
+
+The demo keeps the last flight in memory until resize or close. To replay
+it in another session, store the returned string and duration together.
 
 ```js
-// Add source and ghost to the view first. Only source accepts input.
-if (view.beginMotionTrack(source, 2048)) {
-    view.after(4000, function () {
-        const time = view.motionTrackTime();
-        const data = view.splitMotionTrack(time, true);
-        if (data && view.playMotionTrack(ghost, -1, data, Math.round(time))) {
-            view.after(Math.ceil(time), () => view.endMotionTrack());
-        } else {
-            view.endMotionTrack();
-        }
+// Add both sprites first. Make source draggable and disable input on ghost.
+let recording = false;
+let timer;
+source.addEventListener('dragstart', () => {
+    if (timer != null) view.cancelTimer(timer);
+    view.endMotionTrack();
+    recording = view.beginMotionTrack(source, 4096);
+});
+source.addEventListener('dragend', () => {
+    if (!recording) return;
+    recording = false;
+    const time = view.motionTrackTime();
+    const data = time > 0 && view.splitMotionTrack(time, true);
+    if (data && view.playMotionTrack(ghost, -1, data, Math.round(time))) {
+        timer = view.after(Math.ceil(time), () => view.endMotionTrack());
+    } else {
+        view.endMotionTrack();
+    }
+});
+```
+
+For a one-off comparison, tap **Compare** and drag the ship in a loop.
+Release near the starting point. Take as long as you need to get ready.
+The ghost starts when you drag the ship again. Resting a finger on the
+ship won't start playback. The wait between passes doesn't count.
+
+The smaller the average gap in pixels, the closer you matched the first
+pass. The demo uses the second pass's CSV rows where the ghost is visible
+and shows the total row count. It keeps the previous **Replay** flight
+and writes nothing to disk. Tap **Cancel** to leave comparison mode.
+
+```js
+// Use these calls instead of the track handlers during a comparison.
+function beginReference() { // first dragstart
+    return view.startMotionCapture(source, 4096);
+}
+function waitForSecondDrag() { // first dragend
+    view.timeScale = 0; // Stop sampling while touch stays active.
+}
+function followReference() { // second dragstart
+    const started = view.playMotionCapture(ghost, -1);
+    view.timeScale = 1;
+    if (!started) return view.endMotionCapture(false);
+    view.after(100, function checkPlayback() {
+        if (ghost.visible) return view.after(100, checkPlayback);
+        const csv = view.endMotionCapture(true);
+        if (csv) Ti.API.info(csv.length);
     });
 }
 ```
 
-For a one-off comparison, tap **Compare**. Drag the ship for the first
-pass and try to match it on the second. The demo reports the CSV row
-count. It does not write the trace to disk.
-
-```js
-if (view.startMotionCapture(source, 2048)) {
-    view.after(4000, function () {
-        if (!view.playMotionCapture(ghost, -1)) return view.endMotionCapture(false);
-        view.after(4000, function () {
-            const csv = view.endMotionCapture(true);
-            if (csv) Ti.API.info(csv.length);
-        });
-    });
-}
-```
-
-See `example/motion-replay.js` for cancellation on resize, restart and
-close. The two APIs share a scene clock and cannot record simultaneously.
+Restore `timeScale` when canceling a pending comparison. See
+`example/motion-replay.js` for cancellation on resize, restart and close.
+The two APIs share a scene clock and cannot record simultaneously.
 The method reference under **Building blocks** covers limits and return values.
 
 ### Coordinates

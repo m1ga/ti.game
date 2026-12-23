@@ -213,45 +213,125 @@ test('Bingo Drum preserves ball, launcher and impulse proportions across viewpor
  }
 });
 
-test('Motion replay switches modes, discards stale timers and reuses the saved segment',()=>{
- const {view,objects,timers,windows}=fixture('motion-replay');
- const control=title=>objects.find(s=>s.title===title);
+function motionDemo() {
+ const f=fixture('motion-replay');
+ const {view,objects,timers}=f;
  const [,source,ghost]=view.children;
- let played=0,compared=0,exported=0;
+ const control=title=>objects.find(s=>s.title===title);
+ const replay=control('motion_play'),compare=control('motion_compare');
+ const hint=objects.find(s=>s.text==='motion_hint');
+ const plays=[],delays=[];
+ let take=0;
+ view.after=(ms,fn)=>{delays.push(ms);return timers.push(fn);};
  view.beginMotionTrack=s=>s===source;
- view.motionCrossing=()=>1450;
- view.motionTrackTime=()=>4000.3;
- view.splitMotionTrack=(time,keep)=>time===4000.3 && keep ? 'saved' : null;
+ view.motionCrossing=()=>145;
+ view.motionTrackTime=()=>825.3;
+ view.splitMotionTrack=(time,keep)=>time===825.3 && keep ? 'take'+(++take) : null;
  view.playMotionTrack=(s,z,data,duration)=>{
-  assert.deepEqual([s===ghost,z,data,duration],[true,-1,'saved',4000]);
-  played++;
+  assert.equal(s,ghost);
+  assert.equal(z,-1);
+  plays.push([data,duration]);
   return true;
  };
- view.startMotionCapture=s=>s===source;
- view.playMotionCapture=s=>{compared++;return s===ghost;};
- view.endMotionCapture=save=>{if(save){exported++;return 'header\npose\n';}};
- control('motion_track').emit('click');
+ return {...f,source,ghost,replay,compare,hint,plays,delays};
+}
+
+test('Motion replay records only drags, plays on release and replays the latest valid take',()=>{
+ const {view,source,objects,timers,plays,delays,replay,hint}=motionDemo();
+ assert.ok(!objects.some(s=>s.title==='motion_track'));
+ assert.equal(replay.enabled,false);
+ source.emit('press');source.emit('release');
+ assert.equal(timers.length,0);
+ source.emit('dragstart');
+ assert.equal(hint.text,'motion_drag');
+ assert.equal(timers.length,0);
+ source.emit('dragend');
+ assert.deepEqual(plays,[['take1',825]]);
+ assert.deepEqual(delays,[826]);
+ assert.equal(hint.text,'motion_cross');
+ source.emit('dragstart');
+ timers.shift()(); // stale playback completion
+ assert.equal(hint.text,'motion_drag');
+ assert.equal(replay.enabled,false);
+ source.emit('dragend');
  timers.shift()();
- assert.equal(played,1);
+ assert.equal(replay.enabled,true);
+ view.motionTrackTime=()=>0;
+ source.emit('dragstart');source.emit('dragend');
+ replay.emit('click');
+ assert.deepEqual(plays,[['take1',825],['take2',825],['take2',825]]);
+});
+
+test('Motion replay waits for a second drag to start the ghost and keeps the saved track',()=>{
+ const {view,source,ghost,timers,plays,replay,compare,hint}=motionDemo();
+ let captures=0,compared=0,exported=0;
+ view.startMotionCapture=s=>{captures++;return s===source;};
+ view.playMotionCapture=s=>{compared++;ghost.visible=true;return s===ghost;};
+ view.endMotionCapture=save=>{
+  if(save){exported++;return 'header\n1,0,1,2,0,0,0,0,0,2,,,,\n2,0,1,2,0,0,0,0,0,2,4,6,0,1\n';}
+ };
+ source.emit('dragstart');source.emit('dragend');
+ compare.emit('click');
  timers.shift()();
- assert.equal(control('motion_play').enabled,true);
- control('motion_play').emit('click');
- assert.equal(played,2);
- control('motion_compare').emit('click');
- timers.shift()(); // cancelled completion of replay
- timers.shift()();
+ assert.equal(captures,0);
+ assert.equal(compare.title,'motion_cancel');
+ compare.emit('click');
+ assert.equal(compare.title,'motion_compare');
+ compare.emit('click');
+ source.emit('dragstart');
+ assert.equal(captures,1);
+ source.emit('dragend');
+ assert.equal(view.timeScale,0);
+ assert.equal(hint.text,'motion_ready');
+ source.emit('press');source.emit('release');
+ assert.equal(compared,0);
+ assert.equal(timers.length,0);
+ source.emit('dragstart');
  assert.equal(compared,1);
+ assert.equal(view.timeScale,1);
+ assert.equal(hint.text,'motion_ghost');
+ source.emit('dragend');
+ source.emit('dragstart');source.emit('dragend');
+ assert.equal(compared,1);
+ timers.shift()();
+ assert.equal(exported,0);
+ ghost.visible=false;
  timers.shift()();
  assert.equal(exported,1);
- control('motion_track').emit('click');
+ assert.equal(hint.text,'motion_result');
+ replay.emit('click');
+ assert.deepEqual(plays,[['take1',825],['take1',825]]);
+});
+
+test('Motion replay restores scene time when leaving a pending comparison',()=>{
+ for(const exit of ['cancel','resize','close','failure']){
+  const {view,windows,compare,source,timers}=motionDemo();
+  view.startMotionCapture=()=>true;
+  view.playMotionCapture=()=>false;
+  compare.emit('click');
+  source.emit('dragstart');source.emit('dragend');
+  assert.equal(view.timeScale,0);
+  if(exit==='cancel') compare.emit('click');
+  if(exit==='resize') view.emit('resize',{width:640,height:960});
+  if(exit==='close') windows[0].emit('close');
+  if(exit==='failure') source.emit('dragstart');
+  assert.equal(view.timeScale,1,exit);
+  assert.equal(compare.title,'motion_compare');
+  assert.equal(timers.length,0);
+ }
+});
+
+test('Motion replay invalidates gestures and callbacks on resize and close',()=>{
+ const {windows,view,source,replay,timers,plays,hint}=motionDemo();
+ source.emit('dragstart');
  view.emit('resize',{width:640,height:960});
- timers.shift()();
- assert.equal(played,2);
- assert.equal(control('motion_play').enabled,false);
- control('motion_compare').emit('click');
+ source.emit('dragend');
+ assert.equal(plays.length,0);
+ assert.equal(replay.enabled,false);
+ source.emit('dragstart');source.emit('dragend');
  windows[0].emit('close');
  timers.shift()();
- assert.equal(compared,1);
+ assert.notEqual(hint.text,'motion_done');
 });
 
 test('Path ship and Raycast actors fit a short wide canvas',()=>{
