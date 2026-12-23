@@ -34,7 +34,7 @@ import ti.game.engine.SoundEngine;
 import ti.game.engine.TouchController;
 
 /**
- * TiUIView wrapping the GLSurfaceView. The renderer runs continuously on
+ * TiUIView wrapping the GLSurfaceView. The renderer runs on
  * the GL thread (the native game loop); the TouchController handles all
  * interaction on the UI thread. Hooks Titanium's activity lifecycle into
  * GLSurfaceView.onPause/onResume.
@@ -45,6 +45,7 @@ public final class TiGameView extends TiUIView implements TiLifecycle.OnLifecycl
 	private static final ArrayList<WeakReference<TiGameView>> activeViews = new ArrayList<>();
 
 	private final GLSurfaceView glView;
+	private final FrameScheduler frames;
 	private final InputResolver input;
 	private final CanvasInput canvasInput;
 	private final SceneRenderer renderer;
@@ -110,6 +111,20 @@ public final class TiGameView extends TiUIView implements TiLifecycle.OnLifecycl
 		input = ((GameViewProxy) proxy).getInputResolver();
 		canvasInput = new CanvasInput(input, proxy);
 		glView = new GLSurfaceView(activity) {
+			@Override
+			protected void onAttachedToWindow()
+			{
+				super.onAttachedToWindow();
+				frames.setAttached(true);
+			}
+
+			@Override
+			protected void onDetachedFromWindow()
+			{
+				frames.setAttached(false);
+				super.onDetachedFromWindow();
+			}
+
 			// Mouse buttons bound in the active context are consumed here,
 			// before the TouchController (set as OnTouchListener) sees them
 			@Override
@@ -157,6 +172,8 @@ public final class TiGameView extends TiUIView implements TiLifecycle.OnLifecycl
 		// reads the same on a 1x tablet and a 3x phone
 		renderer.setScreenScale(activity.getResources().getDisplayMetrics().density);
 		glView.setRenderer(renderer);
+		glView.setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);
+		frames = new FrameScheduler(glView, renderer);
 		touchController = new TouchController(activity, scene, proxy);
 		glView.setOnTouchListener(touchController);
 		// Bluetooth/USB game controllers — captured at the activity window so
@@ -195,6 +212,7 @@ public final class TiGameView extends TiUIView implements TiLifecycle.OnLifecycl
 	public void pauseRendering()
 	{
 		if (!renderingShutdown) {
+			frames.setPaused(true);
 			glView.onPause();
 		}
 	}
@@ -203,6 +221,7 @@ public final class TiGameView extends TiUIView implements TiLifecycle.OnLifecycl
 	{
 		if (!renderingShutdown) {
 			glView.onResume();
+			frames.setPaused(false);
 		}
 	}
 
@@ -216,6 +235,7 @@ public final class TiGameView extends TiUIView implements TiLifecycle.OnLifecycl
 			renderingShutdown = true;
 		}
 
+		frames.setPaused(true);
 		unregisterActiveView(this);
 		if (lifecycleActivity != null) {
 			lifecycleActivity.removeOnLifecycleEventListener(this);
@@ -336,7 +356,7 @@ public final class TiGameView extends TiUIView implements TiLifecycle.OnLifecycl
 	public void onResume(Activity activity)
 	{
 		if (!renderingShutdown) {
-			glView.onResume();
+			resumeRendering();
 			updateDisplayRefreshRate();
 			SoundEngine.notifyActivityResumed();
 		}
@@ -357,7 +377,7 @@ public final class TiGameView extends TiUIView implements TiLifecycle.OnLifecycl
 	public void onPause(Activity activity)
 	{
 		if (!renderingShutdown) {
-			glView.onPause();
+			pauseRendering();
 			SoundEngine.notifyActivityPaused();
 			// key-up events are lost while in the background — don't leave
 			// a direction held down in JS
