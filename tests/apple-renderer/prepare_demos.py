@@ -29,7 +29,7 @@ version = re.search(r'^version:\s*(.+)$', manifest, re.M)[1]
 with zipfile.ZipFile(ROOT / f'ios/dist/ti.game-iphone-{version}.zip') as archive:
     archive.extractall(out)
 launcher = (ROOT / 'example/app.js').read_text()
-names = re.findall(r"title: '[^']+', start: require\('/([^']+)'\)", launcher)
+names = re.findall(r"start: require\('/([^']+)'\)", launcher)
 if not args.include_input:
     names = [name for name in names if name != 'inputmap']
 if not names or len(names) != len(set(names)):

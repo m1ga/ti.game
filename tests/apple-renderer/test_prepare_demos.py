@@ -39,6 +39,11 @@ class PrepareDemosTest(unittest.TestCase):
         self.assertTrue((output / f'modules/iphone/ti.game/{version}/manifest').is_file())
         app = (output / 'Resources/app.js').read_text()
         names = json.loads(re.search(r'\.run\((\[.*\])\);', app)[1])
+        expected = {path.stem for path in (ROOT / 'example').glob('*.js')
+                    if path.name != 'backnav.js' and "require('/backnav')" in path.read_text()}
+        if '--include-input' not in options:
+            expected.discard('inputmap')
+        self.assertCountEqual(names, expected)
         for name in names:
             code = (output / 'Resources' / f'{name}.js').read_text()
             self.assertEqual(code.count("require('/metal-smoke').track("), 1, name)
@@ -46,7 +51,6 @@ class PrepareDemosTest(unittest.TestCase):
 
     def test_mobile_prepares_touch_demos_without_mac_only_input(self):
         output, names = self.prepare()
-        self.assertEqual(len(names), 34)
         self.assertNotIn('inputmap', names)
         self.assertIn('camera', names)
         self.assertIn('worldwrap', names)
@@ -55,7 +59,6 @@ class PrepareDemosTest(unittest.TestCase):
 
     def test_mac_option_includes_input_and_configures_indirect_pointer_events(self):
         output, names = self.prepare('--include-input', '--sdk', '13.4.0.GA')
-        self.assertEqual(len(names), 35)
         self.assertEqual(names.count('inputmap'), 1)
         app = ET.parse(output / 'tiapp.xml').getroot()
         self.assertEqual(app.findtext('sdk-version'), '13.4.0.GA')
