@@ -285,8 +285,9 @@ inherited a 1× simulator limit from OpenGL ES and enlarged that image.
 Check the installed binary before comparing screenshots. Measure performance
 on physical hardware. Controlled performance comparisons remain pending.
 
-Open **Display scale** in the iOS Simulator. The top label shows the
-drawable size. Tap a brick and check that the crosshair lands on it.
+Open **Display scale** in the iOS Simulator. The window title is
+**Display scale (iOS Simulator)**. The label below the instructions shows
+the drawable size in pixels. Tap a brick and check that the crosshair lands on it.
 The texture repeats at its native resolution. Compare the same device
 profile across builds. No new scale setting is required. With the default
 camera, use surface pixels directly for the target sprite.

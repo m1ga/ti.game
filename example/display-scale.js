@@ -1,9 +1,20 @@
 var Game = require('ti.game');
 
 module.exports = function () {
-	var win = Ti.UI.createWindow({ title: L('scale_title'), extendSafeArea: false, theme: 'Theme.Titanium.DayNight' });
+	var win = Ti.UI.createWindow({ title: L('scale_window'), extendSafeArea: false, theme: 'Theme.Titanium.DayNight' });
 	var view = Game.createGameView({ backgroundColor: '#101b32' });
 	win.add(view);
+	var android = Ti.Platform.osname === 'android';
+	var info = Ti.UI.createView({ layout: 'vertical', top: '4%', left: 16, right: 16, height: Ti.UI.SIZE,
+		backgroundColor: '#162445', borderRadius: 8, touchEnabled: false });
+	if (!android) {
+		// Apple examples have a back button instead of a title bar.
+		info.add(Ti.UI.createLabel({ text: L('scale_window'), top: 10, color: '#cffaff',
+			font: { fontSize: 16, fontWeight: 'bold' }, textAlign: 'center', touchEnabled: false }));
+	}
+	info.add(Ti.UI.createLabel({ text: L('scale_hint'), top: 10, bottom: 10, left: 12, right: 12,
+		height: Ti.UI.SIZE, color: '#ffffff', textAlign: 'center', font: { fontSize: 14 }, touchEnabled: false }));
+	win.add(info);
 	function label(top, text) {
 		var item = Ti.UI.createLabel({ text: text, top: top, width: 250, height: 30, borderRadius: 8,
 			backgroundColor: '#162445', color: '#cffaff', textAlign: 'center', touchEnabled: false,
@@ -11,7 +22,7 @@ module.exports = function () {
 		win.add(item);
 		return item;
 	}
-	var dimensions = label('26%', ''), position = label('78%', L('scale_tap'));
+	var dimensions = label('30%', ''), position = label('78%', L('scale_tap'));
 	var wall = Game.createSpriteSheet({ image: 'assets/wall.png', frameWidth: 32, frameHeight: 32,
 		smoothing: false, repeat: true });
 	var pattern = Game.createSprite({ sheet: wall, tileRepeat: true, pixelSnap: true, opacity: 0.7, touchEnabled: false });
@@ -28,6 +39,11 @@ module.exports = function () {
 		horizontal.y = vertical.y = Math.round(y);
 	}
 	view.addEventListener('resize', function (e) {
+		if (!android) {
+			var landscape = e.width > e.height;
+			info.top = landscape ? 8 : 88;
+			info.left = landscape ? 120 : 16;
+		}
 		var size = Math.round(Math.min(e.width, e.height) * 0.23);
 		pattern.width = e.width;
 		pattern.height = e.height;
