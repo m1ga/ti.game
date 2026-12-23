@@ -1,4 +1,4 @@
-// Racing Advanced. Classic Titanium, no Alloy or external controller needed.
+// Racing (Advanced). Classic Titanium, no Alloy or external controller needed.
 // Only the camera and the native control layout change when resizing.
 var Game = require('ti.game');
 var controls = require('/racing-controls');
@@ -35,14 +35,14 @@ module.exports = function () {
 
 	function sheet(name, width, height) {
 		return Game.createSpriteSheet({ image: 'assets/' + name + '.png',
-			frameWidth: width, frameHeight: height, smoothing: false });
+			frameWidth: width, frameHeight: height, smoothing: name === 'racing-circuit' });
 	}
 	function addMap() {
 		var center = track.size / 2;
 		surroundings = Game.createSprite({ sheet: sheet('racing-verge', 1024, 1024), zIndex: -1,
 			x: center, y: center, width: track.size * 2, height: track.size * 2 });
 		view.add(surroundings);
-		view.add(Game.createSprite({ sheet: sheet('racing-circuit', 512, 512),
+		view.add(Game.createSprite({ sheet: sheet('racing-circuit', track.size, track.size),
 			x: center, y: center, width: track.size, height: track.size }));
 		// Only the outside of the grass is solid. Overlap the ends at the corners.
 		var span = track.size + 2 * CAR_SIZE;

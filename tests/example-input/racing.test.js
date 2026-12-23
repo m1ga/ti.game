@@ -73,7 +73,7 @@ function demo(example = '/racing-advanced', osname = 'android') {
 	return { car, view, win, app, get, tick, resize, timers, children, sounds };
 }
 
-test('Racing Advanced keeps Racing speed and controls with wider turns and faster slip recovery', () => {
+test('Racing (Advanced) keeps Racing speed and controls with wider turns and faster slip recovery', () => {
 	const basic = demo('/racing');
 	const advanced = demo();
 	const course = require('../../example/racing-circuit');
@@ -192,27 +192,58 @@ test('wheel tracks fractional turns across the wrap and unwinds immediately at e
 	}
 });
 
+test('the invisible wheel square reaches the corner without changing the visible steering radius', () => {
+	for (const os of ['android', 'iphone']) {
+		const { get, resize, car, children } = demo('/racing-advanced', os);
+		get('ra_wheel').emit('click');
+		const dial = get('ra_wheel');
+		const rim = children.find(n => n.image === '/assets/racing-wheel.png');
+		for (const [w, h] of [[320, 480], [360, 680], [740, 320], [1024, 768], [820, 1180]]) {
+			resize(w, h);
+			const side = dial.width;
+			assert.equal(dial.height, side);
+			assert.equal(dial.left, 0);
+			assert.equal(dial.top + side, h);
+			assert.ok(rim.width < side && rim.width > 0);
+			assert.equal(rim.left * 2 + rim.width, side);
+			assert.equal(rim.top * 2 + rim.height, side);
+			assert.equal(rim.touchEnabled, false);
+			if (os === 'android') {
+				const [rect] = dial.systemGestureExclusionRects;
+				assert.deepEqual([rect.x, rect.y, rect.width, rect.height], [0, 0, side, side]);
+			} else assert.equal(dial.systemGestureExclusionRects, undefined);
+			for (const x of [1, side - 1]) for (const y of [1, side - 1]) {
+				dial.emit('touchstart', { x, y });
+				dial.emit('touchmove', { x, y: side / 2 });
+				assert.ok(Math.abs(Math.abs(car.steering) - 45 / 120) < 1e-8);
+				dial.emit('touchend');
+			}
+		}
+		get('ra_arrows').emit('click');
+		if (os === 'android') assert.equal(dial.systemGestureExclusionRects.length, 0);
+	}
+});
+
 test('wheel keeps contact through inner turns, gas changes and duplicate resize events', () => {
 	for (const os of ['android', 'iphone']) {
 		const { car, get, children, resize, app } = demo('/racing-advanced', os);
 		get('ra_wheel').emit('click');
 		const wheel = get('ra_wheel'), gas = get('ra_gas');
-		const ring = children.find(n => n.borderWidth && n.borderRadius === wheel.width / 2);
+		const rim = children.find(n => n.image === '/assets/racing-wheel.png');
 		const r = wheel.width / 2;
 		function at(degrees, radius) {
 			const a = degrees * Math.PI / 180;
-			return { x: r + radius * r * Math.cos(a), y: r + radius * r * Math.sin(a) };
+			return { x: r + radius * rim.width / 2 * Math.cos(a), y: r + radius * rim.width / 2 * Math.sin(a) };
 		}
-		assert.equal(ring.visible, false);
-		assert.equal(ring.touchEnabled, false);
+		assert.ok(!children.some(n => n.borderWidth && n.borderColor === '#59e4d9'));
 		gas.emit('touchstart');
 		wheel.emit('touchstart', at(-90, 0.4));
-		assert.equal(ring.visible, true);
+		assert.equal(rim.transform.rotate, 0);
 		for (let i = -89; i <= -30; i++) wheel.emit('touchmove', at(i, 0.4));
 		const inner = car.steering;
 		assert.ok(inner > 0.3 && inner < 0.5, 'inner arc steers with reduced gain');
 		resize(360, 680);
-		assert.deepEqual([car.steering, car.throttle, ring.visible], [inner, 1, true]);
+		assert.deepEqual([car.steering, car.throttle], [inner, 1]);
 		gas.emit('touchend');
 		wheel.emit('touchmove', at(-40, 0.4));
 		assert.ok(car.steering < inner);
@@ -222,20 +253,48 @@ test('wheel keeps contact through inner turns, gas changes and duplicate resize 
 		wheel.emit('touchmove', at(140, 1.4));
 		assert.equal(car.steering, before, 'crossing the axis does not flip the steering');
 		wheel.emit('touchmove', at(130, 1.4));
-		assert.ok(car.steering < before && ring.visible, 'tracking continues outside the rim');
+		assert.ok(car.steering < before, 'tracking continues outside the rim');
 		wheel.emit('touchcancel');
 		wheel.emit('touchmove', at(120, 1));
-		assert.deepEqual([car.steering, ring.visible], [0, false]);
+		assert.deepEqual([car.steering, rim.transform.rotate], [0, 0]);
 		wheel.emit('touchstart', at(0, 1));
 		wheel.emit('touchmove', at(-30, 1));
-		assert.ok(car.steering < 0 && ring.visible);
+		assert.ok(car.steering < 0);
 		app.emit('pause');
-		assert.deepEqual([car.steering, ring.visible], [0, false]);
+		assert.deepEqual([car.steering, rim.transform.rotate], [0, 0]);
 		app.emit('resume');
 		wheel.emit('touchstart', at(0, 1));
 		wheel.emit('touchmove', at(90, 1));
 		resize(780, 340);
-		assert.deepEqual([car.steering, ring.visible], [0, false]);
+		assert.deepEqual([car.steering, rim.transform.rotate], [0, 0]);
+	}
+});
+
+test('portrait controls center both rows using the visible rim, not its touch square', () => {
+	for (const os of ['android', 'iphone']) {
+		const { get, children, resize } = demo('/racing-advanced', os);
+		const rim = children.find(n => n.image === '/assets/racing-wheel.png');
+		const centerY = item => item.top + item.height / 2;
+		for (const [w, h] of [[320, 480], [360, 688], [393, 852], [820, 1180]]) {
+			resize(w, h);
+			for (const mode of ['ra_wheel', 'ra_pedal', 'ra_arrows', 'ra_buttons']) {
+				const turn = children.find(n => n.text === 'ra_wheel' || n.text === 'ra_arrows');
+				const pedal = children.find(n => n.text === 'ra_pedal' || n.text === 'ra_buttons');
+				const reset = get('ra_reset');
+				assert.ok(Math.abs(turn.left - (w - pedal.left - pedal.width)) < 0.01);
+				assert.equal(pedal.left - reset.left - reset.width, 4);
+				if (turn.text === 'ra_arrows') {
+					const dial = get('ra_wheel');
+					const control = pedal.text === 'ra_pedal' ? get('ra_gas') : get('ra_pedal');
+					const margin = w - control.left - control.width;
+					assert.ok(Math.abs(dial.left + rim.left - margin) < 0.01);
+					assert.ok(Math.abs(dial.top + centerY(rim) - centerY(control)) < 0.01);
+					assert.equal(centerY(control), centerY(get('ra_turbo')));
+					if (os === 'android') assert.equal(control.systemGestureExclusionRects.length, 1);
+				}
+				children.find(n => n.text === mode && n.listenerCount('click')).emit('click');
+			}
+		}
 	}
 });
 
@@ -293,6 +352,11 @@ test('native follow leaves room for corrections and frames the car between fixed
 	const { view, get, car, tick, win, resize, children } = demo();
 	const verge = children.find(n => n.sheet && n.sheet.image === 'assets/racing-verge.png');
 	const map = children.find(n => n.sheet?.image === 'assets/racing-circuit.png');
+	const png = fs.readFileSync(path.join(__dirname, '../../example', map.sheet.image));
+	assert.equal(png.readUInt32BE(16), map.sheet.frameWidth);
+	assert.equal(png.readUInt32BE(20), map.sheet.frameHeight);
+	assert.equal(map.sheet.frameWidth, map.width);
+	assert.equal(map.sheet.frameHeight, map.height);
 	assert.equal(verge.x, map.x);
 	assert.equal(verge.y, map.y);
 	assert.ok(verge.width > map.width);
@@ -365,7 +429,7 @@ test('full track and zoom preserve an active run and fit the circuit after resiz
 });
 
 test('reset keeps the control modes, physics and a single timer', () => {
-	const { get, tick, car, view, timers, children, resize } = demo();
+	const { get, tick, car, view, timers, resize } = demo();
 	const initial = [car.x, car.y, view.cameraScale, view.cameraX, view.cameraY];
 	const tuning = () => [car.maxSpeed, car.enginePower, car.grip, car.drag, car.maxLateralAcceleration, car.wheelbase, car.skidThreshold];
 	const original = tuning();
@@ -682,14 +746,15 @@ test('bundled WAVs follow RPM, slip and terrain without stacking loops', () => {
 
 test('a center grip slides horizontally and hands off to a circular turn on either platform', () => {
 	for (const platform of ['iphone', 'android']) {
-		const { car, get } = demo('/racing-advanced', platform);
+		const { car, get, children } = demo('/racing-advanced', platform);
 		get('ra_wheel').emit('click');
 		const wheel = get('ra_wheel'), r = wheel.width / 2;
+		const radius = children.find(n => n.image === '/assets/racing-wheel.png').width / 2;
 		const profile = get('ra_steer 120');
 		wheel.emit('touchstart', { x: r, y: r });
-		wheel.emit('touchmove', { x: r * 1.5, y: r });
+		wheel.emit('touchmove', { x: r + radius / 2, y: r });
 		assert.ok(Math.abs(car.steering - 0.5) < 1e-8);
-		wheel.emit('touchmove', { x: r * 1.5, y: r * 0.5 });
+		wheel.emit('touchmove', { x: r + radius / 2, y: r - radius / 2 });
 		wheel.emit('touchmove', { x: r, y: 0 });
 		assert.ok(Math.abs(car.steering - 0.125) < 1e-8);
 		wheel.emit('touchend');
@@ -697,9 +762,9 @@ test('a center grip slides horizontally and hands off to a circular turn on eith
 			profile.emit('click');
 			assert.equal(profile.text, name);
 			wheel.emit('touchstart', { x: r, y: r });
-			wheel.emit('touchmove', { x: r / 2, y: r });
+			wheel.emit('touchmove', { x: r - radius / 2, y: r });
 			if (!name.startsWith('ra_steer')) assert.ok(car.steering > -0.5 && car.steering < 0);
-			wheel.emit('touchmove', { x: 0, y: r });
+			wheel.emit('touchmove', { x: r - radius, y: r });
 			assert.equal(car.steering, -1);
 			wheel.emit('touchcancel');
 			assert.equal(car.steering, 0);

@@ -1099,13 +1099,13 @@ Keep that resource in sync with `example/i18n/en/strings.xml`.
 Run the launcher layout check with
 `node --test --test-name-pattern='all launcher demos' tests/example-layout/layout.test.js`.
 
-### Racing Advanced
+### Racing (Advanced)
 
 Start with the same arrows, GAS and BRK as Racing. The original oval
-is available in Racing. Racing Advanced opens on a circuit with S-bends
+is available in Racing. Racing (Advanced) opens on a circuit with S-bends
 and hairpins. Its engine power, default top speed and wheelbase on dry
 asphalt match Racing on a 1024 × 1024 surface without turbo.
-Racing Advanced uses `grip: 5` to reduce sideways slip and
+Racing (Advanced) uses `grip: 5` to reduce sideways slip and
 `maxLateralAcceleration: 1680` for wider turns at high speed.
 Switch to **Wheel** or **Pedal** independently to compare inputs.
 Reset keeps the controls you chose. Default top speed is 819.2 world
@@ -1129,7 +1129,12 @@ Resetting frames the starting line immediately.
 
 Drag around the wheel to steer up to 120° per side by default. The front wheels turn
 linearly up to 18° per side. The arrows apply the full 18° immediately.
-The rim and angle readout turn cyan while the wheel has touch contact.
+The touch target is a square in the bottom left corner. You can start
+a turn in the transparent space outside the rim. Only the wheel image
+rotates. The angle readout turns cyan while you hold the wheel.
+On Android, SDKs with `systemGestureExclusionRects` request priority over
+the back gesture inside that square while the wheel is active. On older
+SDKs, Android can still intercept a drag that starts at the screen edge.
 Dragging along the rim turns the wheel one degree per degree of finger
 travel. Short arcs inside the hub turn it more gently. Swiping straight
 through the center holds the angle and resumes tracking on the far side.
@@ -1158,7 +1163,10 @@ the S-bends on the right, the top straight and the two opposing hairpins.
 Nine checkpoints cover the S-bends, the top straight, the hairpins,
 the westbound straight after the second hairpin and the final turn.
 The broad bottom turn leads back to the finish. The artwork and grass tests
-share the centerline in `example/racing-circuit.js`. At low speed, the
+share the centerline in `example/racing-circuit.js`. A single 2048 × 2048
+PNG covers the playable area at one texel per world pixel. Look for the
+red and white kerbs on the bends and the starting grid by the grandstand.
+The demo loads the image directly without a canvas module. At low speed, the
 tightest turns (226 px radius) need about 16° of front wheel angle,
 or 107° on the steering wheel. Slow down before entering the hairpins.
 
@@ -1177,7 +1185,7 @@ Damage reduces lateral traction by 36% on all four tires. This is an example
 rule, not a spring simulation. Resetting repairs the car.
 
 ```js
-// Racing Advanced, with the left tires on gravel and the right tires on asphalt.
+// Racing (Advanced), with the left tires on gravel and the right tires on asphalt.
 const car = Game.createSprite({
     sheet: carSheet, width: 108, height: 108, carMode: true,
     enginePower: 901.12, maxSpeed: 819.2, grip: 5, drag: 0.8,
@@ -1507,7 +1515,7 @@ device test as well.
 | `skidMarks` | Rear tires leave fading marks while drifting |
 | `skidThreshold` | Lateral px/s that counts as drifting; 0 = auto (20% of `maxSpeed`) |
 | `drifting` | true while lateral speed exceeds the threshold (read-only) |
-| `wheelContacts` | With `carMode` and a positive `wheelbase`, supply 16 numbers in groups of four (drive, brake, grip, drag) for front left, front right, rear left and rear right. Assign `[]` to clear. See [Racing Advanced](#racing-advanced) for a mixed surface |
+| `wheelContacts` | With `carMode` and a positive `wheelbase`, supply 16 numbers in groups of four (drive, brake, grip, drag) for front left, front right, rear left and rear right. Assign `[]` to clear. See [Racing (Advanced)](#racing-advanced) for a mixed surface |
 | `gearSpeeds` | Forward speed at redline for each simulated gear in px/s. An empty array disables the gauges |
 | `gear` | Simulated automatic gear (read-only). Reverse is -1, neutral is 0 and forward gears start at 1 |
 | `engineRpm` | Simulated engine speed in revolutions per minute (read-only). Both gauges read 0 with `carMode` off or no gears configured |

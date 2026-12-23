@@ -40,6 +40,7 @@ public class DampingCheck {
  void updateAnimation(float dt){} void updateTweens(float dt){} void updateIdle(float dt){}
  void emitSkidMarks(float a,float b,float c,float d,float e,float f){}
  UPDATE
+ """ + method('android/src/ti/game/engine/Sprite.java', 'private static double corneringTraction(') + r"""
  CAR
  """ + method('android/src/ti/game/engine/Sprite.java', 'private void updateGears(') + r"""
  FINISH
@@ -127,6 +128,7 @@ BOOLS
 - (void)updateAnimation:(float)dt{} - (void)updateTweens:(float)dt{} - (void)updateIdle:(float)dt{}
 - (void)emitSkidMarksFwdX:(float)a fwdY:(float)b rightX:(float)c rightY:(float)d vLateral:(float)e threshold:(float)f{}
 UPDATE
+""" + method('ios/Classes/TGSprite.m', 'static double TGCorneringTraction(') + r"""
 CAR
 """ + method('ios/Classes/TGSprite.m', '- (void)updateGears:') + r"""
 FINISH
@@ -178,7 +180,7 @@ def run(java_template=JAVA, objc_template=OBJC):
     with tempfile.TemporaryDirectory(prefix='ti-game-damping-') as directory:
         folder = Path(directory)
         sprite = 'android/src/ti/game/engine/Sprite.java'
-        car = method(sprite, 'private static double corneringTraction(') + '\n' + method(sprite, 'private void updateCar(float dt)')
+        car = method(sprite, 'private void updateCar(float dt)')
         java = java_template.replace('UPDATE', method(sprite, 'public void update(float dt)')).replace('CAR', car)
         source = (ROOT / 'android/src/ti/game/engine/Sprite.java').read_text()
         java = java.replace('FINISH', method('android/src/ti/game/engine/Sprite.java', 'void finishDamping(') if 'void finishDamping(' in source else 'void finishDamping(){}')
@@ -189,7 +191,7 @@ def run(java_template=JAVA, objc_template=OBJC):
             fields = 'x y velocityX velocityY rotation angularVelocity thrust gravity gravityX linearDamping maxSpeed throttle enginePower steering turnRate grip drag skidThreshold frameAccelX frameAccelY frameDeltaX frameDeltaY wrapShift wrapX flashRemaining maxFallSpeed'.split()
             objc = objc_template.replace('FLOATS', '\n'.join('@property float '+f+';' for f in fields)).replace('BOOLS', '\n'.join('@property BOOL '+f+';' for f in 'carMode skidMarks drifting wrapWorldX screenFixed'.split()))
             sprite = 'ios/Classes/TGSprite.m'
-            car = method(sprite, 'static double TGCorneringTraction(') + '\n' + method(sprite, '- (void)updateCar:(float)dt')
+            car = method(sprite, '- (void)updateCar:(float)dt')
             objc = objc.replace('UPDATE', method(sprite, '- (void)update:(float)dt')).replace('CAR', car)
             source = (ROOT / 'ios/Classes/TGSprite.m').read_text()
             objc = objc.replace('FINISH', method('ios/Classes/TGSprite.m', '- (void)finishDamping') if '- (void)finishDamping' in source else '- (void)finishDamping{}')

@@ -2,7 +2,7 @@
 // still while its child rotates, so event coordinates never rotate with it.
 module.exports = function (win, car, reset, turbo, toggleCamera, setSpeedLimit, toggleSuspension) {
 	var analog = false, wheel = false;
-	var lock = 120, diameter = 0, last, centerGrip, angle = 0, pressing = false;
+	var lock = 120, diameter = 0, center = 0, rimSize = 0, last, centerGrip, angle = 0, pressing = false;
 	var android = Ti.Platform.osname === 'android';
 	var held = {};
 	var blue = '#233650', aqua = '#59e4d9', gold = '#ffcb54';
@@ -48,13 +48,8 @@ module.exports = function (win, car, reset, turbo, toggleCamera, setSpeedLimit, 
 	boost.addEventListener('click', turbo);
 
 	var dial = Ti.UI.createView({ accessibilityLabel: L('ra_wheel') });
-	var rim = Ti.UI.createImageView({ image: '/assets/racing-wheel.png', width: '100%', height: '100%', touchEnabled: false });
+	var rim = Ti.UI.createImageView({ image: '/assets/racing-wheel.png', touchEnabled: false });
 	dial.add(rim);
-	var contact = Ti.UI.createView({
-		width: '100%', height: '100%', borderWidth: 3, borderColor: aqua,
-		touchEnabled: false, visible: false
-	});
-	dial.add(contact);
 	win.add(dial);
 	var degrees = label('', gold);
 	var rail = Ti.UI.createView({ backgroundColor: '#192942', borderRadius: 19, accessibilityLabel: L('ra_pedal') });
@@ -109,21 +104,18 @@ module.exports = function (win, car, reset, turbo, toggleCamera, setSpeedLimit, 
 	function releaseWheel() {
 		diameter = 0;
 		last = null;
-		contact.visible = false;
 		degrees.color = gold;
 		steer(0);
 	}
 	function point(e) {
-		return { x: e.x - diameter / 2, y: e.y - diameter / 2 };
+		return { x: e.x - center, y: e.y - center };
 	}
 	dial.addEventListener('touchstart', function (e) {
 		if (diameter || !Number.isFinite(e.x) || !Number.isFinite(e.y)) return;
-		var size = dial.rect.width;
-		if (!Number.isFinite(size) || size <= 0) return;
-		diameter = size;
+		if (rimSize <= 0) return;
+		diameter = rimSize;
 		last = point(e);
 		centerGrip = Math.hypot(last.x, last.y) <= diameter * 0.12;
-		contact.visible = true;
 		degrees.color = aqua;
 	});
 	function rotate(delta) {
@@ -202,23 +194,25 @@ module.exports = function (win, car, reset, turbo, toggleCamera, setSpeedLimit, 
 		releaseWheel();
 		pedal(0);
 	}
-	var buttonX, buttonY, buttonWidth;
-	function positionModes() {
-		if (!buttonWidth) return;
+	var screenWidth, screenHeight;
+	function positionModes(buttonX, buttonY, buttonWidth) {
 		var half = (buttonWidth - 4) / 2;
 		box(turnMode, wheel ? buttonX - (half + 4) / 2 : buttonX, buttonY, wheel ? half : buttonWidth, 40);
 		box(sensitivity, buttonX + (half + 4) / 2, buttonY, half, 40);
 		turnMode.font = sensitivity.font = { fontSize: wheel ? Math.min(13, Math.floor(half / 4.5)) : 13, fontWeight: 'bold' };
 	}
+	// Each gesture exclusion is local to the control that receives the touch.
+	function protect(item, active, width, height) {
+		if (android) item.systemGestureExclusionRects = active ? [{ x: 0, y: 0, width: width, height: height }] : [];
+	}
 	function modes() {
-		release();
 		sensitivity.visible = dial.visible = degrees.visible = wheel;
-		positionModes();
 		left.visible = right.visible = !wheel;
 		rail.visible = analog;
 		brake.visible = gas.visible = !analog;
 		turnMode.text = wheel ? L('ra_arrows') : L('ra_wheel');
 		pedalMode.text = analog ? L('ra_buttons') : L('ra_pedal');
+		if (screenWidth) layout(screenWidth, screenHeight);
 	}
 	turnMode.addEventListener('click', function () { wheel = !wheel; modes(); });
 	pedalMode.addEventListener('click', function () { analog = !analog; modes(); });
@@ -228,6 +222,8 @@ module.exports = function (win, car, reset, turbo, toggleCamera, setSpeedLimit, 
 		item.applyProperties({ left: x - w / 2, top: y - h / 2, width: w, height: h });
 	}
 	function layout(w, h) {
+		screenWidth = w;
+		screenHeight = h;
 		release();
 		var wide = w > h * 1.25;
 		var top = android ? 0 : 82;
@@ -252,35 +248,54 @@ module.exports = function (win, car, reset, turbo, toggleCamera, setSpeedLimit, 
 		var actionWidth = Math.min(hudWidth / 2 - 5, 150);
 		box(camera, w / 2 - (actionWidth + 6) / 2, top + 50, actionWidth, 40);
 		box(limit, w / 2 + (actionWidth + 6) / 2, top + 50, actionWidth, 40);
-		box(dial, x, y, size, size);
-		contact.borderRadius = size / 2;
-		box(degrees, x, y, 54, 24);
-		box(rail, w - x, y, Math.min(76, side * 0.57), size);
+		var modeY = wide ? top + 78 : h - controls - 28;
+		var gap = 4, margin = 12;
+		var modeWidth = wide ? side - 12 : Math.min(side - 12, Math.round(w * 0.34));
+		var action = wide ? side - 12 : Math.min(148, (w - modeWidth) / 2 - margin - gap);
+		var rowLeft = (w - modeWidth) / 2 - action - gap;
+		positionModes(wide ? x : rowLeft + modeWidth / 2, modeY, modeWidth);
+		box(restart, wide ? x : w - rowLeft - 1.5 * action - gap, wide ? top + 26 : modeY, action, 40);
+		box(pedalMode, wide ? w - x : w - rowLeft - action / 2, modeY, action, 40);
+
+		// Anchor the transparent square at the corner. Only the visible rim counts toward the margin.
+		var square = Math.floor(Math.min(wide ? side : size + 2 * margin, h - modeY - 24, 200));
+		rimSize = Math.min(size, square - (wide ? 12 : 2 * margin));
+		center = square / 2;
+		box(dial, center, h - center, square, square);
+		box(rim, center, center, rimSize, rimSize);
+		box(degrees, center, h - center, 54, 24);
+		protect(dial, wheel, square, square);
+
 		var key = Math.min(65, (side - 14) / 2, wide ? side : w * 0.17);
-		var boostWidth = Math.min(104, w * 0.21);
-		var keyWidth = key, keyX = x, gap = 4;
-		if (android) {
-			// Keep held buttons clear of Android's back gesture on either edge.
+		var keyWidth = key, keyX = x, railWidth = Math.min(76, side * 0.57);
+		var boostWidth = Math.min(104, w * 0.21), boostX = w / 2, railX = w - x;
+		var wheelRow = wheel && !wide;
+		if (wheelRow) {
+			y = h - center;
+			var available = w - square - margin - 3 * gap;
+			boostWidth = Math.min(boostWidth, available - 2 * 48);
+			keyWidth = Math.min(key, (available - boostWidth) / 2);
+			keyX = margin + keyWidth + gap / 2;
+			railX = w - margin - railWidth / 2;
+			var pedalLeft = w - margin - (analog ? railWidth : 2 * keyWidth + gap);
+			boostX = (square + pedalLeft) / 2;
+		} else if (android) {
+			// Keep the two pairs of held buttons clear of the back gesture.
 			var edge = 32;
 			var pairWidth = 2 * (48 + gap);
 			if (!wide) boostWidth = Math.min(boostWidth, Math.max(48, w - 2 * (edge + pairWidth)));
-			var available = wide ? side : (w - boostWidth) / 2;
-			keyWidth = Math.min(key, (available - edge) / 2 - gap);
+			var roomForKeys = wide ? side : (w - boostWidth) / 2;
+			keyWidth = Math.min(key, (roomForKeys - edge) / 2 - gap);
 			keyX = Math.max(x, edge + keyWidth + gap / 2);
 		}
+		box(rail, railX, y, railWidth, size);
 		[left, right, brake, gas].forEach(function (item, i) {
-			var center = i < 2 ? keyX : w - keyX;
-			box(item, center + (i % 2 ? 1 : -1) * (keyWidth + gap) / 2, y, keyWidth, key);
+			var pairX = i < 2 ? keyX : w - keyX;
+			box(item, pairX + (i % 2 ? 1 : -1) * (keyWidth + gap) / 2, y, keyWidth, key);
 		});
-		var modeY = wide ? top + 78 : h - controls - 28;
-		buttonX = wide ? x : w * 0.18;
-		buttonY = modeY;
-		buttonWidth = Math.min(side - 12, wide ? side : w * 0.34);
-		positionModes();
-		box(pedalMode, w - x, modeY, Math.min(side - 12, w * 0.29), 40);
-		var action = wide ? side - 12 : Math.min(w * 0.29, 120);
-		box(restart, wide ? x : w / 2, wide ? top + 26 : modeY, action, 40);
-		box(boost, wide ? w - x : w / 2, wide ? top + 26 : y, wide ? action : boostWidth, wide ? 40 : 64);
+		protect(gas, wheelRow && !analog, keyWidth, key);
+		protect(rail, wheelRow && analog, railWidth, size);
+		box(boost, wide ? w - x : boostX, wide ? top + 26 : y, wide ? action : boostWidth, wide ? 40 : 64);
 		var inset = wide ? side : 0;
 		var footer = wide ? 0 : controls + 56;
 		box(header, w / 2, headerHeight / 2, w, headerHeight);
