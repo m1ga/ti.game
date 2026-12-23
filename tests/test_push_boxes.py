@@ -46,14 +46,52 @@ cases = """
   STEP
   assert(CLOSE(a.x,-2.12132f) && CLOSE(b.x,19.79899f));
   assert(CLOSE(a.velocityX,-10) && CLOSE(a.velocityY,-50) && CLOSE(b.velocityX,30) && CLOSE(b.velocityY,30));
+  // A plain rect still falls through to the one-sided solver.
   a.mass = b.mass = 1;
   a.x = a.y = b.y = 0; b.x = 20;
-  b.obbHitbox = NO; b.circleHitbox = YES;
+  b.obbHitbox = NO;
   STEP
   assert(CLOSE(b.x-a.x,20));
+
+  // A horizontal strike on a -45 degree face sends the ball up and right.
+  a.angle = -.7853981634f;
+  a.velocityX = 100; a.velocityY = b.velocityX = b.velocityY = 0;
+  b.x = 21; b.y = -21; b.circleHitbox = YES;
+  STEP
+  assert(CLOSE(b.velocityX,50) && CLOSE(b.velocityY,-50));
+  assert(CLOSE(a.velocityX,50) && CLOSE(a.velocityY,50));
+
+  // Reverse insertion order. The normal must still point from b to a.
+  a.obbHitbox = NO; a.circleHitbox = YES;
+  b.obbHitbox = YES; b.circleHitbox = NO; b.angle = -.7853981634f;
+  a.x = 21; a.y = -21; b.x = b.y = 0;
+  b.velocityX = 100; a.velocityX = a.velocityY = b.velocityY = 0;
+  STEP
+  assert(CLOSE(a.velocityX,50) && CLOSE(a.velocityY,-50));
+  assert(CLOSE(b.velocityX,50) && CLOSE(b.velocityY,50));
+  a.mass = 3;
+  a.x = 21; a.y = -21; b.x = b.y = 0;
+  b.velocityX = 100; a.velocityX = a.velocityY = b.velocityY = 0;
+  STEP
+  assert(CLOSE(a.velocityX,25) && CLOSE(a.velocityY,-25));
+  assert(CLOSE(b.velocityX,25) && CLOSE(b.velocityY,75));
+  // A gap, a separating pair, and a non-push target must not launch the ball.
+  a.x = 22; a.y = -22; b.x = b.y = 0;
+  b.velocityX = 100; a.velocityX = a.velocityY = b.velocityY = 0;
+  STEP
+  assert(CLOSE(a.x,22) && CLOSE(a.velocityX,0));
+  a.x = 21; a.y = -21; b.velocityX = -100;
+  STEP
+  assert(CLOSE(a.velocityX,0) && CLOSE(b.velocityX,-100));
+  a.x = 21; a.y = -21; b.x = b.y = 0;
+  b.velocityX = 100; b.solidMode = 0;
+  STEP
+  assert(CLOSE(a.x,21) && CLOSE(a.velocityX,0));
+  a.mass = 1; b.solidMode = 2;
+  b.velocityX = 0;
   a.obbHitbox = b.obbHitbox = NO;
   a.circleHitbox = b.circleHitbox = YES;
-  b.x = 29;
+  a.x = a.y = 0; b.x = 29;
   STEP
   assert(CLOSE(b.x-a.x,31));
   b.solidMode = 0;
@@ -142,21 +180,23 @@ def run():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         methods = '\n'.join(method('android/src/ti/game/engine/Scene.java', sig) for sig in (
-            'private boolean obbVsObb(', 'private boolean boxContact(', 'private boolean bilateralPair(', 'private void resolveBilateralPairs('))
+            'private boolean circleVsObb(', 'private boolean obbVsObb(', 'private boolean boxContact(', 'private boolean orientedContact(',
+            'private boolean bilateralPair(', 'private void resolveBilateralPairs('))
         checks = cases.replace('STEP','scene.resolveBilateralPairs(scene.tagged);').replace('YES','true').replace('NO','false')
         (root/'Push.java').write_text(java.replace('METHODS',methods).replace('CASES',checks))
         subprocess.run(['javac','Push.java'],cwd=root,check=True)
         subprocess.run(['java','-ea','Push'],cwd=root,check=True)
-        print('Java: 9 push cases passed')
+        print('Java:', cases.count('STEP'), 'push cases passed')
         if platform.system() != 'Darwin':
             return
         methods = '\n'.join(method('ios/Classes/TGScene.m', sig) for sig in (
-            '- (BOOL)obb:', '- (BOOL)boxContact:', '- (BOOL)isBilateralPair:', '- (void)resolveBilateralPairs:'))
+            '- (BOOL)circleAtX:', '- (BOOL)obb:', '- (BOOL)boxContact:', '- (BOOL)orientedContact:',
+            '- (BOOL)isBilateralPair:', '- (void)resolveBilateralPairs:'))
         checks = cases.replace('STEP','[self resolveBilateralPairs:_tagged];')
         (root/'Push.m').write_text(objc.replace('METHODS',methods).replace('CASES',checks))
         subprocess.run(['clang','-fobjc-arc','-framework','Foundation','Push.m','-o','push'],cwd=root,check=True)
         subprocess.run(['./push'],cwd=root,check=True)
-        print('Objective-C: 9 push cases passed')
+        print('Objective-C:', cases.count('STEP'), 'push cases passed')
 
 if __name__ == '__main__':
     run()

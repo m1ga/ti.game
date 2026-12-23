@@ -2,9 +2,14 @@
 <resources>
 	<string name="demo_camera">Camera</string>
 	<string name="push_title">Angled impacts</string>
-	<string name="push_again">Replay impact</string>
+	<string name="push_again">Replay</string>
 	<string name="push_equal">Equal mass</string>
-	<string name="push_heavy">Right block ×3</string>
+	<string name="push_heavy">Target mass ×3</string>
+	<string name="push_blocks">Use blocks</string>
+	<string name="push_balls">Use balls</string>
+	<string name="push_angle">Angle %1$d°</string>
+	<string name="push_left">Left %1$d°</string>
+	<string name="push_right">Right %1$d°</string>
 	<string name="demo_hitbox">Hitbox</string>
 	<string name="demo_particles">Particles</string>
 	<string name="demo_racing">Racing</string>

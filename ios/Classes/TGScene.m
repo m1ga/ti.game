@@ -1705,22 +1705,34 @@ static BOOL TGRectTouchesObb(float minX, float minY, float maxX, float maxY, con
 	return [self obb:_boxA vsObb:_boxB out:_contact];
 }
 
+// Contact for a pair with at least one oriented box. The solver expects
+// a normal from b to a, while the circle test always points out of the box.
+- (BOOL)orientedContact:(TGSprite *)a with:(TGSprite *)b offsetX:(float)bOffsetX
+{
+	if (!a.circleHitbox && !b.circleHitbox) {
+		return [self boxContact:a with:b offsetX:bOffsetX];
+	}
+	TGSprite *circle = a.circleHitbox ? a : b;
+	TGSprite *box = a.circleHitbox ? b : a;
+	[self shiftedHitCenter:circle offsetX:(circle == b ? bOffsetX : 0.0f) out:_centerA];
+	[self shiftedHitBox:box offsetX:(box == b ? bOffsetX : 0.0f) out:_boxB];
+	if (![self circleAtX:_centerA[0] y:_centerA[1] radius:[circle hitRadius] vsObb:_boxB
+					   vx:circle.velocityX - box.velocityX vy:circle.velocityY - box.velocityY out:_contact]) {
+		return NO;
+	}
+	if (circle == b) {
+		_contact[0] = -_contact[0];
+		_contact[1] = -_contact[1];
+	}
+	return YES;
+}
+
 /** Shape-aware overlap test (rect/rect, circle/circle, circle/rect, and
  *  either of those against a rect that turns with its sprite). */
 - (BOOL)shapesOverlap:(TGSprite *)a with:(TGSprite *)b offsetX:(float)bOffsetX
 {
 	if (a.obbHitbox || b.obbHitbox) {
-		if (a.circleHitbox || b.circleHitbox) {
-			TGSprite *circle = a.circleHitbox ? a : b;
-			TGSprite *box = a.circleHitbox ? b : a;
-			[self shiftedHitCenter:circle offsetX:(circle == b ? bOffsetX : 0.0f) out:_centerA];
-			[self shiftedHitBox:box offsetX:(box == b ? bOffsetX : 0.0f) out:_boxB];
-			// overlap only needs the yes/no, so the contact normal is moot here
-			return [self circleAtX:_centerA[0] y:_centerA[1]
-							radius:[circle hitRadius] vsObb:_boxB
-								vx:0.0f vy:0.0f out:_contact];
-		}
-		return [self boxContact:a with:b offsetX:bOffsetX];
+		return [self orientedContact:a with:b offsetX:bOffsetX];
 	}
 	if (a.circleHitbox && b.circleHitbox) {
 		[a hitCenter:_centerA];
@@ -2072,8 +2084,8 @@ static BOOL TGRectTouchesObb(float minX, float minY, float maxX, float maxY, con
 				continue;
 			}
 			float nx, ny, penetration;
-			if (a.obbHitbox) {
-				if (![self boxContact:a with:b offsetX:[self periodicOffsetFrom:a to:b]]) {
+			if (a.obbHitbox || b.obbHitbox) {
+				if (![self orientedContact:a with:b offsetX:[self periodicOffsetFrom:a to:b]]) {
 					continue;
 				}
 				nx = _contact[0];
@@ -2135,7 +2147,7 @@ static BOOL TGRectTouchesObb(float minX, float minY, float maxX, float maxY, con
 	}
 }
 
-/** Matching circles or oriented boxes, both visible, both in push mode, and each listing the
+/** Circles and oriented boxes in any combination, both visible, both in push mode, and each listing the
  *  other's group. Anything less falls through to the ordinary one-sided
  *  resolver, so `solidWith` keeps its old meaning by default — including a
  *  one-way pairing, where only one side names the other. */
@@ -2148,7 +2160,7 @@ static BOOL TGRectTouchesObb(float minX, float minY, float maxX, float maxY, con
 		return NO;
 	}
 	NSSet<NSString *> *gb = b.solidWith;
-	return ((a.circleHitbox && b.circleHitbox) || (a.obbHitbox && b.obbHitbox))
+	return (a.circleHitbox || a.obbHitbox) && (b.circleHitbox || b.obbHitbox)
 		&& a.collisionGroup != nil && b.collisionGroup != nil
 		&& [ga containsObject:b.collisionGroup]
 		&& [gb containsObject:a.collisionGroup];

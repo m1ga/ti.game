@@ -1265,20 +1265,34 @@ public class Scene
 		return obbVsObb(boxA, boxB, contact);
 	}
 
+	// Contact for a pair with at least one oriented box. The solver expects
+	// a normal from b to a, while the circle test always points out of the box.
+	private boolean orientedContact(Sprite a, Sprite b, float bOffsetX)
+	{
+		if (!a.circleHitbox && !b.circleHitbox) {
+			return boxContact(a, b, bOffsetX);
+		}
+		Sprite circle = a.circleHitbox ? a : b;
+		Sprite box = a.circleHitbox ? b : a;
+		shiftedHitCenter(circle, circle == b ? bOffsetX : 0f, centerA);
+		shiftedHitBox(box, box == b ? bOffsetX : 0f, boxB);
+		if (!circleVsObb(centerA[0], centerA[1], circle.hitRadius(), boxB,
+				circle.velocityX - box.velocityX, circle.velocityY - box.velocityY, contact)) {
+			return false;
+		}
+		if (circle == b) {
+			contact[0] = -contact[0];
+			contact[1] = -contact[1];
+		}
+		return true;
+	}
+
 	/** Shape-aware overlap test (rect/rect, circle/circle, circle/rect,
 	 *  and either of those against a rect that turns with its sprite). */
 	private boolean shapesOverlap(Sprite a, Sprite b, float bOffsetX)
 	{
 		if (a.obbHitbox || b.obbHitbox) {
-			if (a.circleHitbox || b.circleHitbox) {
-				Sprite circle = a.circleHitbox ? a : b;
-				Sprite box = a.circleHitbox ? b : a;
-				shiftedHitCenter(circle, circle == b ? bOffsetX : 0f, centerA);
-				shiftedHitBox(box, box == b ? bOffsetX : 0f, boxB);
-				// overlap only needs the yes/no, so the contact normal is moot here
-				return circleVsObb(centerA[0], centerA[1], circle.hitRadius(), boxB, 0f, 0f, contact);
-			}
-			return boxContact(a, b, bOffsetX);
+			return orientedContact(a, b, bOffsetX);
 		}
 		if (a.circleHitbox && b.circleHitbox) {
 			a.hitCenter(centerA);
@@ -1903,8 +1917,8 @@ public class Scene
 					continue;
 				}
 				float nx, ny, penetration;
-				if (a.obbHitbox) {
-					if (!boxContact(a, b, periodicOffsetX(a, b))) {
+				if (a.obbHitbox || b.obbHitbox) {
+					if (!orientedContact(a, b, periodicOffsetX(a, b))) {
 						continue;
 					}
 					nx = contact[0];
@@ -1965,7 +1979,7 @@ public class Scene
 		}
 	}
 
-	/** Matching circles or oriented boxes, both visible, both in push mode, and each listing the
+	/** Circles and oriented boxes in any combination, both visible, both in push mode, and each listing the
 	 *  other's group. Anything less falls through to the ordinary one-sided
 	 *  resolver, so `solidWith` keeps its old meaning by default — including
 	 *  a one-way pairing, where only one side names the other. */
@@ -1978,7 +1992,7 @@ public class Scene
 			return false;
 		}
 		Set<String> gb = b.solidWith;
-		return ((a.circleHitbox && b.circleHitbox) || (a.obbHitbox && b.obbHitbox))
+		return (a.circleHitbox || a.obbHitbox) && (b.circleHitbox || b.obbHitbox)
 			&& ga != null && gb != null
 			&& a.collisionGroup != null && b.collisionGroup != null
 			&& ga.contains(b.collisionGroup) && gb.contains(a.collisionGroup);
