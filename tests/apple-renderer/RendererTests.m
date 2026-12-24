@@ -243,6 +243,53 @@ static void *NativeIvar(id object, const char *name)
 	[_textures track:sheet];
 	return sheet;
 }
+- (void)testSpriteLightMask
+{
+	TGScene *scene = [TGScene new];
+	TGSceneRenderer *renderer = [[TGSceneRenderer alloc] initWithScene:scene viewProxy:nil];
+	[renderer surfaceCreated];
+	[renderer surfaceChangedWithWidth:64 height:64];
+	ImageLoader *loader = [self loader];
+	TGSpriteSheet *sheet = [self sheet:loader];
+	TGSprite *light = [TGSprite new], *cover = [TGSprite new], *body = [TGSprite new];
+	for (TGSprite *sprite in @[light, cover, body]) {
+		sprite.sheet = sheet;
+		sprite.x = sprite.y = 32;
+		sprite.scaleX = sprite.scaleY = 32;
+		[scene add:sprite];
+	}
+	body.tintR = body.tintG = body.tintB = 0;
+	body.zIndex = 2;
+	cover.zIndex = 1;
+	cover.blendMode = TGBlendModeLitCover;
+	cover.visible = NO;
+	light.blendMode = TGBlendModeLight;
+	body.blendMode = TGBlendModeLit;
+	for (int frame = 0; frame < 7; frame++) {
+		if (frame == 1) cover.visible = YES;
+		if (frame == 2) {
+			cover.visible = NO;
+			light.blendMode = TGBlendModeLightAccent;
+			body.blendMode = TGBlendModeLitBase;
+		}
+		if (frame == 3) body.flipY = YES;
+		if (frame == 4) {
+			body.flipY = NO;
+			body.blendMode = TGBlendModeLitBody;
+		}
+		if (frame == 5) light.visible = NO;
+		if (frame == 6) body.blendMode = TGBlendModeNormal;
+		_command = [_queue commandBuffer];
+		XCTAssertTrue([renderer drawFrame:1 + frame / 60.0 commandBuffer:_command target:_target slot:0]);
+		[_command commit];
+		[_command waitUntilCompleted];
+		XCTAssertEqual(_command.status, MTLCommandBufferStatusCompleted);
+		[self readPixels];
+		// The source texture has red at top left and blue at bottom left.
+		[self pixelX:4 y:4 r:frame == 0 || frame == 4 ? 255 : 0 g:0 b:frame == 3 ? 255 : 0];
+		[self pixelX:4 y:60 r:0 g:0 b:frame == 0 || frame == 2 || frame == 4 ? 255 : 0];
+	}
+}
 - (void)testTopLeftGeometryAndBlendModes
 {
 	const int expected[4][3] = {{153, 51, 76}, {179, 102, 153}, {51, 51, 76}, {153, 102, 153}};

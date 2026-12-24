@@ -38,6 +38,7 @@ static void orthoM(float *m, float left, float right, float bottom, float top,
 	TGSpriteBatch *_batch;
 	TGTextureManager *_textures;
 	TGPostEffect *_postEffect;
+	id<MTLTexture> _lightMask;
 	TGScreenOverlay *_overlay;
 	TGFrameStats *_stats; // scene.stats — the proxy toggles it
 	float _projection[16];
@@ -101,6 +102,21 @@ static void orthoM(float *m, float left, float right, float bottom, float top,
 	}
 }
 
+static BOOL TGIsLightSource(TGBlendMode mode)
+{
+	return mode == TGBlendModeLight || mode == TGBlendModeLightAccent;
+}
+
+- (void)beginWorld:(float)left top:(float)top scale:(float)scale width:(float)visibleW
+{
+	[_batch begin:_projection screenProjection:_screenProjection
+		  originX:left originY:top screenScale:scale
+		  travelX:_scene.cameraX + _scene.shakeOffsetX
+		  travelY:_scene.cameraY + _scene.shakeOffsetY];
+	[_batch setWorldWrapX:_scene.worldWrapXEnabled minX:_scene.worldWrapMinX
+				 maxX:_scene.worldWrapMaxX referenceX:left + visibleW * 0.5f];
+}
+
 - (void)resetClock
 {
 	_lastFrameTime = 0;
@@ -115,14 +131,7 @@ static void orthoM(float *m, float left, float right, float bottom, float top,
 	// passes now, ahead of the scene's pass in this command buffer
 	[_batch beginFrameWithEncoder:nil slot:slot];
 	[_batch buildGlowMasksWithCommandBuffer:command];
-	MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
-	pass.colorAttachments[0].texture = effectActive ? _postEffect.target : target;
-	pass.colorAttachments[0].loadAction = MTLLoadActionClear;
-	pass.colorAttachments[0].storeAction = MTLStoreActionStore;
-	pass.colorAttachments[0].clearColor = MTLClearColorMake(_scene.bgRed, _scene.bgGreen, _scene.bgBlue, _scene.bgAlpha);
-	id<MTLRenderCommandEncoder> encoder = [command renderCommandEncoderWithDescriptor:pass];
-	if (!encoder) return NO;
-	[_batch setRenderEncoder:encoder];
+	_batch.lightMask = nil;
 	float dt = (_lastFrameTime == 0) ? 0.0f : (float)(frameTime - _lastFrameTime);
 	_lastFrameTime = frameTime;
 	// Clamp so a paused/debugged app doesn't fast-forward animations
@@ -175,8 +184,12 @@ static void orthoM(float *m, float left, float right, float bottom, float top,
 		phaseStart = CACurrentMediaTime();
 	}
 	[_preparedSheets removeAllObjects];
+	BOOL hasLight = NO;
 	for (TGSprite *s in sprites) {
 		[self ensureSheetLoadedOnce:s.sheet];
+		if (!hasLight && TGIsLightSource(s.blendMode) && [self sprite:s inViewLeft:left top:top right:right bottom:bottom]) {
+			hasLight = YES;
+		}
 	}
 	for (TGParticleEmitter *e in emitters) {
 		[self ensureSheetLoadedOnce:e.sheet];
@@ -194,12 +207,51 @@ static void orthoM(float *m, float left, float right, float bottom, float top,
 
 	// Camera travel (position + shake, without the zoom-centering term)
 	// — the share of it that parallax sprites give back at draw time
-	[_batch begin:_projection screenProjection:_screenProjection
-		  originX:left originY:top screenScale:scale
-		  travelX:_scene.cameraX + _scene.shakeOffsetX
-		  travelY:_scene.cameraY + _scene.shakeOffsetY];
-	[_batch setWorldWrapX:_scene.worldWrapXEnabled minX:_scene.worldWrapMinX
-				 maxX:_scene.worldWrapMaxX referenceX:left + visibleW * 0.5f];
+	int maskCalls = 0, maskSwitches = 0;
+	if (hasLight) {
+		NSUInteger mw = (_surfaceWidth + 3) / 4, mh = (_surfaceHeight + 3) / 4;
+		if (!_lightMask || _lightMask.width != mw || _lightMask.height != mh) {
+			MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+				width:mw height:mh mipmapped:NO];
+			desc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+			desc.storageMode = MTLStorageModePrivate;
+			_lightMask = [target.device newTextureWithDescriptor:desc];
+		}
+		if (_lightMask) {
+			MTLRenderPassDescriptor *mask = [MTLRenderPassDescriptor renderPassDescriptor];
+			mask.colorAttachments[0].texture = _lightMask;
+			mask.colorAttachments[0].loadAction = MTLLoadActionClear;
+			mask.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
+			mask.colorAttachments[0].storeAction = MTLStoreActionStore;
+			id<MTLRenderCommandEncoder> lights = [command renderCommandEncoderWithDescriptor:mask];
+			if (!lights) return NO;
+			[_batch setRenderEncoder:lights];
+			[self beginWorld:left top:top scale:scale width:visibleW];
+			_batch.maskPass = YES;
+			for (TGSprite *s in sprites) {
+				TGBlendMode mode = s.blendMode;
+				if ((TGIsLightSource(mode) || mode == TGBlendModeLitCover)
+						&& [self sprite:s inViewLeft:left top:top right:right bottom:bottom]) {
+					[_batch draw:s];
+				}
+			}
+			[_batch end];
+			_batch.maskPass = NO;
+			[lights endEncoding];
+			maskCalls = _batch.drawCalls;
+			maskSwitches = _batch.textureSwitches;
+			_batch.lightMask = _lightMask;
+		}
+	}
+	MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+	pass.colorAttachments[0].texture = effectActive ? _postEffect.target : target;
+	pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+	pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+	pass.colorAttachments[0].clearColor = MTLClearColorMake(_scene.bgRed, _scene.bgGreen, _scene.bgBlue, _scene.bgAlpha);
+	id<MTLRenderCommandEncoder> encoder = [command renderCommandEncoderWithDescriptor:pass];
+	if (!encoder) return NO;
+	[_batch setRenderEncoder:encoder];
+	[self beginWorld:left top:top scale:scale width:visibleW];
 	// Skid marks slot between background (zIndex <= 0, e.g. the track)
 	// and foreground sprites (the car), so they overlay the road but
 	// stay under whatever drives across them. Emitters merge into the
@@ -225,8 +277,7 @@ static void orthoM(float *m, float left, float right, float bottom, float top,
 		while (nextRope < ropes.count && ropes[nextRope].zIndex < s.zIndex) {
 			[ropes[nextRope++] draw:_batch];
 		}
-		if (s.visible && [s effectiveOpacity] > 0.0f
-				&& [self sprite:s inViewLeft:left top:top right:right bottom:bottom]) {
+		if ([self sprite:s inViewLeft:left top:top right:right bottom:bottom]) {
 			visibleSprites++;
 			[_batch draw:s];
 		}
@@ -262,8 +313,8 @@ static void orthoM(float *m, float left, float right, float bottom, float top,
 	// its own cost back to itself.
 	if (measuring) {
 		_stats.batchMs = (CACurrentMediaTime() - phaseStart) * 1000.0;
-		_stats.drawCalls = _batch.drawCalls + (effectActive ? 1 : 0);
-		_stats.textureSwitches = _batch.textureSwitches;
+		_stats.drawCalls = maskCalls + _batch.drawCalls + (effectActive ? 1 : 0);
+		_stats.textureSwitches = maskSwitches + _batch.textureSwitches;
 		_stats.sprites = (int)sprites.count;
 		_stats.visibleSprites = visibleSprites;
 		_stats.emitters = (int)emitters.count;
@@ -388,6 +439,7 @@ static void orthoM(float *m, float left, float right, float bottom, float top,
  */
 - (BOOL)sprite:(TGSprite *)s inViewLeft:(float)left top:(float)top right:(float)right bottom:(float)bottom
 {
+	if (!s.visible || !([s effectiveOpacity] > 0.0f)) return NO;
 	float w = [s drawWidth] * fabsf(s.scaleX);
 	float h = [s drawHeight] * fabsf(s.scaleY);
 	float rx = MAX(s.anchorX, 1.0f - s.anchorX) * w;

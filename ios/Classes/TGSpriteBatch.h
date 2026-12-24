@@ -15,6 +15,12 @@ typedef NS_ENUM(NSInteger, TGBlendMode) {
 	TGBlendModeAdd = 1,      // (ONE, ONE) — brighten
 	TGBlendModeMultiply = 2, // (DST_COLOR, ONE_MINUS_SRC_ALPHA) — darken
 	TGBlendModeScreen = 3,   // (ONE, ONE_MINUS_SRC_COLOR) — soft lighten
+	TGBlendModeLight = 4,
+	TGBlendModeLit = 5,
+	TGBlendModeLitCover = 6,
+	TGBlendModeLightAccent = 7,
+	TGBlendModeLitBase = 8,
+	TGBlendModeLitBody = 9,
 };
 
 /** JS-facing name → TGBlendMode; unknown strings = normal. */
@@ -36,6 +42,8 @@ NSString *TGBlendModeName(TGBlendMode mode);
 /** Per-frame diagnostics, reset by begin. Read them right after the
  *  scene's end, not at the end of the frame — the screen-space pass calls
  *  begin again and resets them. */
+@property (nonatomic, strong) id<MTLTexture> lightMask;
+@property (nonatomic, assign) BOOL maskPass;
 @property (nonatomic, readonly) int drawCalls;
 @property (nonatomic, readonly) int textureSwitches;
 
