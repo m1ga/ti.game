@@ -11,6 +11,9 @@ final class MotionTrack
 	private static final int STRIDE = 5, BYTES = 24, MAGIC = 0x324d4754; // TGM2
 	// Base64 uses four characters per group of three bytes, including padding.
 	static final int MAX_ENCODED_LENGTH = 4 * ((8 + LIMIT * BYTES + 2) / 3);
+	// A split puts the next segment's first sample exactly on the line, where
+	// rounding can make it cross again. Callers poll from their last crossing.
+	private static final double MIN_CROSSING_GAP = 1.0; // ms after `since`
 	final Sprite source;
 	Sprite target;
 	private final double[] live;
@@ -99,7 +102,7 @@ final class MotionTrack
 			double u = live[a+1] + (live[b+1] - live[a+1]) * t - x;
 			double v = live[a+2] + (live[b+2] - live[a+2]) * t - y;
 			double time = live[a] + (live[b] - live[a]) * t;
-			if (radius > 0 && u*u + v*v <= radius*radius && time >= since) return time;
+			if (radius > 0 && u*u + v*v <= radius*radius && time - since > MIN_CROSSING_GAP) return time;
 		}
 		return -1;
 	}

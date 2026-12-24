@@ -381,7 +381,8 @@ when appropriate; no special cleanup is required for the `GameView` renderer.
     `view.motionTrackTime()` returns elapsed simulation milliseconds since
     recording began, or -1 without a track.
   - `view.motionCrossing(x, y, dx, dy, radius, since)` returns the latest
-    forward crossing time in milliseconds at or after `since`, or -1.
+    forward crossing time in milliseconds, or -1. It must be more than 1 ms
+    after `since`. Pass the last crossing to wait for the next one.
     The line passes through (x, y), perpendicular to the direction (dx, dy).
     Only crossings within `radius` world pixels of the center count.
   - `view.splitMotionTrack(time, keep)` interpolates the boundary and starts
