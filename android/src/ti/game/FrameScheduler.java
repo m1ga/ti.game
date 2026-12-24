@@ -1,22 +1,20 @@
 package ti.game;
 
 import android.opengl.GLSurfaceView;
+import android.os.Handler;
+import android.os.HandlerThread;
 import android.view.Choreographer;
 
 import ti.game.engine.SceneRenderer;
 
-/** Request one GL frame after Android has delivered input for this display tick.
- * Running the GL thread continuously can queue several old poses ahead of a drag.
- */
-final class FrameScheduler implements Choreographer.FrameCallback
+/** Drive GL from display ticks even when Titanium's main thread is busy. */
+final class FrameScheduler
 {
-	private final Choreographer clock = Choreographer.getInstance();
 	private final GLSurfaceView surface;
 	private final SceneRenderer renderer;
-	private boolean attached;
+	private Ticker ticker;
 	private boolean paused;
-	private int lastFps;
-	private long nextFrame;
+	private boolean closed;
 
 	FrameScheduler(GLSurfaceView surface, SceneRenderer renderer)
 	{
@@ -26,50 +24,90 @@ final class FrameScheduler implements Choreographer.FrameCallback
 
 	synchronized void setAttached(boolean value)
 	{
-		attached = value;
-		reschedule();
+		if (closed || value == (ticker != null)) {
+			return;
+		}
+		if (value) {
+			ticker = new Ticker();
+			ticker.setPaused(paused);
+		} else {
+			ticker.stop();
+			ticker = null;
+		}
 	}
 
-	// GameView.pause/resume may also be called from the JS thread.
 	synchronized void setPaused(boolean value)
 	{
 		paused = value;
-		reschedule();
+		if (ticker != null) {
+			ticker.setPaused(value);
+		}
 	}
 
-	private void reschedule()
+	synchronized void close()
 	{
-		clock.removeFrameCallback(this);
-		nextFrame = 0;
-		if (attached && !paused) {
+		setAttached(false);
+		closed = true;
+	}
+
+	// Each attachment owns its looper. A pending detach cannot cancel a new
+	// attachment's callback, even if the old thread is still winding down.
+	private final class Ticker implements Choreographer.FrameCallback
+	{
+		private final HandlerThread thread = new HandlerThread("TiGameVsync");
+		private final Handler handler;
+		private Choreographer clock;
+		private int lastFps;
+		private long nextFrame;
+
+		Ticker()
+		{
+			thread.start();
+			handler = new Handler(thread.getLooper());
+		}
+
+		void setPaused(boolean value)
+		{
+			handler.post(() -> {
+				if (clock == null) {
+					clock = Choreographer.getInstance();
+				}
+				clock.removeFrameCallback(this);
+				nextFrame = 0;
+				if (!value) {
+					clock.postFrameCallback(this);
+				}
+			});
+		}
+
+		void stop()
+		{
+			setPaused(true);
+			thread.quitSafely();
+		}
+
+		@Override
+		public void doFrame(long now)
+		{
 			clock.postFrameCallback(this);
-		}
-	}
-
-	@Override
-	public synchronized void doFrame(long now)
-	{
-		if (!attached || paused) {
-			return;
-		}
-		clock.postFrameCallback(this);
-		int fps = renderer.getMaxFps();
-		if (fps != lastFps) {
-			lastFps = fps;
-			nextFrame = 0;
-		}
-		if (fps > 0) {
-			// Allow 1 ms of vsync jitter. Keep the deadline on its original
-			// cadence for fractional ratios (e.g. 60 fps on a 90 Hz screen).
-			if (now + 1_000_000L < nextFrame) {
-				return;
+			int fps = renderer.getMaxFps();
+			if (fps != lastFps) {
+				lastFps = fps;
+				nextFrame = 0;
 			}
-			long period = 1_000_000_000L / fps;
-			if (nextFrame == 0 || now - nextFrame >= period) {
-				nextFrame = now;
+			if (fps > 0) {
+				// Allow 1 ms of vsync jitter. Keep the deadline on its original
+				// cadence for fractional ratios (e.g. 60 fps on a 90 Hz screen).
+				if (now + 1_000_000L < nextFrame) {
+					return;
+				}
+				long period = 1_000_000_000L / fps;
+				if (nextFrame == 0 || now - nextFrame >= period) {
+					nextFrame = now;
+				}
+				nextFrame += period;
 			}
-			nextFrame += period;
+			surface.requestRender();
 		}
-		surface.requestRender();
 	}
 }

@@ -7,12 +7,41 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = {
+    'android/os/HandlerThread.java': """
+package android.os;
+import java.util.concurrent.*;
+public class HandlerThread {
+    public static HandlerThread current;
+    private final ExecutorService loop = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r);
+        t.setDaemon(true);
+        return t;
+    });
+    public HandlerThread(String name) { current = this; }
+    public void start() {}
+    public HandlerThread getLooper() { return this; }
+    public void post(Runnable r) { loop.execute(r); }
+    public void sync(Runnable r) throws Exception { loop.submit(r).get(2, TimeUnit.SECONDS); }
+    public void quitSafely() { loop.shutdown(); }
+    public void checkStopped() throws Exception {
+        assert loop.awaitTermination(2, TimeUnit.SECONDS) : "thread leaked";
+    }
+}
+""",
+    'android/os/Handler.java': """
+package android.os;
+public class Handler {
+    private final HandlerThread thread;
+    public Handler(HandlerThread thread) { this.thread = thread; }
+    public void post(Runnable r) { thread.post(r); }
+}
+""",
     'android/view/Choreographer.java': """
 package android.view;
 public class Choreographer {
     public interface FrameCallback { void doFrame(long timestamp); }
-    private static final Choreographer clock = new Choreographer();
-    public static Choreographer getInstance() { return clock; }
+    private static final ThreadLocal<Choreographer> clock = ThreadLocal.withInitial(Choreographer::new);
+    public static Choreographer getInstance() { return clock.get(); }
     private FrameCallback callback;
     public void postFrameCallback(FrameCallback f) {
         if (callback != null) throw new AssertionError("duplicate callback");
@@ -44,13 +73,17 @@ public class SceneRenderer {
 """,
     'ti/game/FrameTest.java': """
 package ti.game;
+import android.os.HandlerThread;
 import android.view.Choreographer;
 import android.opengl.GLSurfaceView;
 import ti.game.engine.SceneRenderer;
 
 public class FrameTest {
-    public static void main(String[] args) {
-        Choreographer clock = Choreographer.getInstance();
+    static void tick(long time) throws Exception {
+        // The caller waits here without processing main-thread callbacks.
+        HandlerThread.current.sync(() -> Choreographer.getInstance().tick(time));
+    }
+    public static void main(String[] args) throws Exception {
         GLSurfaceView surface = new GLSurfaceView();
         SceneRenderer renderer = new SceneRenderer();
         FrameScheduler scheduler = new FrameScheduler(surface, renderer);
@@ -61,36 +94,45 @@ public class FrameTest {
                 surface.frames = 0;
                 int rate = cap == 0 ? hz : Math.min(hz, cap);
                 for (int n = 0; n < hz * 10; n++) {
-                    clock.tick(1_000_000_000L + n * 1_000_000_000L / hz);
+                    tick(1_000_000_000L + n * 1_000_000_000L / hz);
                     int expected = n * rate / hz + 1;
                     assert surface.frames == expected : hz + "Hz at " + cap + " FPS, tick " + n;
                 }
                 scheduler.setAttached(false);
+                HandlerThread.current.checkStopped();
             }
         }
         surface.frames = 0;
         renderer.fps = 10;
         scheduler.setAttached(true);
-        clock.tick(1_000_000_000L);
-        clock.tick(1_016_666_667L);
+        tick(1_000_000_000L);
+        tick(1_016_666_667L);
         assert surface.frames == 1;
         renderer.fps = 60;
-        clock.tick(1_033_333_333L);
+        tick(1_033_333_333L);
         assert surface.frames == 2 : "new cap should take effect immediately";
-        clock.tick(9_000_000_000L);
-        clock.tick(9_008_333_333L);
+        tick(9_000_000_000L);
+        tick(9_008_333_333L);
         assert surface.frames == 3 : "no catch-up burst";
         scheduler.setPaused(true);
         scheduler.setAttached(false);
         scheduler.setAttached(true);
-        clock.tick(10_000_000_000L);
+        tick(10_000_000_000L);
         assert surface.frames == 3 : "paused view rendered";
         scheduler.setPaused(false);
         scheduler.setPaused(false);
-        clock.tick(11_000_000_000L);
+        tick(11_000_000_000L);
         scheduler.setAttached(false);
-        clock.tick(12_000_000_000L);
-        assert surface.frames == 4 : "resume or detach";
+        HandlerThread.current.checkStopped();
+        scheduler.setAttached(true);
+        tick(12_000_000_000L);
+        assert surface.frames == 5 : "reattach";
+        scheduler.close();
+        HandlerThread.current.checkStopped();
+        HandlerThread last = HandlerThread.current;
+        scheduler.setAttached(true);
+        assert HandlerThread.current == last : "closed scheduler restarted";
+
         System.out.println("Android frame caps, rate changes, stalls and lifecycle passed");
     }
 }

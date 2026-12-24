@@ -235,7 +235,7 @@ public final class TiGameView extends TiUIView implements TiLifecycle.OnLifecycl
 			renderingShutdown = true;
 		}
 
-		frames.setPaused(true);
+		frames.close();
 		unregisterActiveView(this);
 		if (lifecycleActivity != null) {
 			lifecycleActivity.removeOnLifecycleEventListener(this);
