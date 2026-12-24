@@ -16,7 +16,7 @@ p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--output', default='/tmp/asteroids-metal-port/demos')
 p.add_argument('--icon', type=Path, required=True, help='Existing DefaultIcon.png for the diagnostic app')
 p.add_argument('--include-input', action='store_true', help='Include the Mac-only Configurable Input demo')
-p.add_argument('--sdk', default='13.4.1.GA', help='Titanium SDK for the generated app (default: 13.4.1.GA)')
+p.add_argument('--sdk', default='14.0.1.GA', help='Titanium SDK for the generated app (default: 14.0.1.GA)')
 args = p.parse_args()
 out = Path(args.output).resolve()
 if out == ROOT or ROOT in out.parents:
@@ -29,7 +29,7 @@ version = re.search(r'^version:\s*(.+)$', manifest, re.M)[1]
 with zipfile.ZipFile(ROOT / f'ios/dist/ti.game-iphone-{version}.zip') as archive:
     archive.extractall(out)
 launcher = (ROOT / 'example/app.js').read_text()
-names = re.findall(r"title: '[^']+', start: require\('/([^']+)'\)", launcher)
+names = re.findall(r"start: require\('/([^']+)'\)", launcher)
 if not args.include_input:
     names = [name for name in names if name != 'inputmap']
 if not names or len(names) != len(set(names)):

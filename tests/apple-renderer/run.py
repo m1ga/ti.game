@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate the XCTest project outside the checkout and run native GPU tests.
 Requires Xcode, xcodegen and an installed simulator. Override --destination as needed.
-The test deployment target must meet the module's iOS 15 minimum.
+The test deployment target must meet the module's iOS 16 minimum.
 """
 import argparse
 from pathlib import Path
@@ -39,7 +39,8 @@ if args.baseline:
     spec = spec.replace(str(HERE / 'RendererTests.m'), str(HERE / 'OpenGLReferenceTests.m'))
     spec = spec.replace(str((HERE / '../../ios/Classes').resolve()), str(baseline / 'ios/Classes'))
     spec = spec.replace('Metal.framework', 'OpenGLES.framework').replace('TGMetalView.m', 'TGGLView.m')
-    spec = spec.replace('          - TGMetalContext.m\n', '')
+    for source in ('TGMetalContext.m', 'TGBroadphase.m', 'TGGlowMaskCache.m'):
+        spec = spec.replace('          - ' + source + '\n', '')
 (output / 'project.yml').write_text(spec)
 signing = []
 if args.signing_profile:

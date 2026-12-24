@@ -339,13 +339,22 @@ typedef NS_ENUM(int, TGSolidMode) {
 
 // Top-down car physics (carMode = YES)
 @property (atomic, assign) BOOL carMode;
+@property (atomic, copy) NSArray<NSNumber *> *wheelContacts;
+@property (nonatomic, assign) float contactYaw;
 @property (atomic, assign) float throttle;    // -1 (brake/reverse) .. 1 (gas)
 @property (atomic, assign) float steering;    // -1 (left) .. 1 (right)
 @property (atomic, assign) float enginePower; // forward acceleration, px/s^2
 @property (atomic, assign) float maxSpeed;    // px/s (reverse caps at 40%)
 @property (atomic, assign) float turnRate;    // deg/s at full steering and speed
+@property (atomic, assign) float wheelbase;   // axle spacing in px, 0 keeps turnRate steering
+@property (atomic, assign) float maxSteeringAngle; // front wheel angle in degrees at full lock
+@property (atomic, assign) float maxLateralAcceleration; // px/s^2, 0 disables the wheelbase cornering limit
 @property (atomic, assign) float grip;        // lateral friction, 1/s — lower = more drift
 @property (atomic, assign) float drag;        // longitudinal friction, 1/s
+// Optional instrumentation only. Replace the whole array, never mutate it.
+@property (atomic, copy) NSArray<NSNumber *> *gearSpeeds;
+@property (atomic, assign) NSInteger gear;
+@property (atomic, assign) int engineRpm;
 
 // Idle wobble
 @property (atomic, assign) BOOL idleAnimation;

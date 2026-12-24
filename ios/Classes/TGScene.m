@@ -89,6 +89,240 @@ static float bottomEdge(TGSprite *s)
 @implementation TGGameTimer
 @end
 
+static const int TGTrackLimit = 24000;
+// A split puts the next segment's first sample exactly on the line, where
+// rounding can make it cross again. Callers poll from their last crossing.
+static const double TGMinCrossingGap = 1.0; // ms after `since`
+
+static double TGMotionAngle(double a, double b, double t)
+{
+	double turn = fmod(b - a, 360.0);
+	if (turn > 180) turn -= 360;
+	if (turn < -180) turn += 360;
+	return a + turn * t;
+}
+
+// TGM2: 8 byte header, then little-endian poses. All supported Apple
+// architectures are little-endian. Never persist pointers or control inputs.
+typedef struct {
+	double time;
+	float x, y, angle;
+	int32_t z;
+} TGRecordedPose;
+_Static_assert(sizeof(TGRecordedPose) == 24, "Invalid TGM2 layout");
+static const uint32_t TGTrackMagic = 0x324d4754;
+
+static uint32_t TGTrackChecksum(NSData *data)
+{
+	const uint8_t *bytes = data.bytes;
+	uint32_t h = 0x811c9dc5;
+	for (NSUInteger i = 8; i < data.length; i++) h = (h ^ bytes[i]) * 0x01000193;
+	return h;
+}
+
+static TGRecordedPose TGInterpolatePose(TGRecordedPose a, TGRecordedPose b, double time)
+{
+	if (time >= b.time) return b;
+	if (time <= a.time) return a;
+	double t = (time - a.time) / (b.time - a.time);
+	return (TGRecordedPose){ time, a.x + ((double)b.x - a.x) * t,
+		a.y + ((double)b.y - a.y) * t, TGMotionAngle(a.angle, b.angle, t), a.z };
+}
+
+static BOOL TGApplyPose(TGSprite *target, TGRecordedPose p, int offset)
+{
+	target.x = p.x;
+	target.y = p.y;
+	target.rotation = p.angle;
+	int z = (int)((int64_t)p.z + offset);
+	BOOL changed = target.zIndex != z;
+	if (changed) target.zIndex = z;
+	return changed;
+}
+
+static BOOL TGCanReplay(id scene, TGSprite *source, TGSprite *target)
+{
+	return target != source && target.scene == scene && !target.carMode && !target.collisionGroup && !target.attachTarget;
+}
+
+// One bounded take. Only the scene writes samples, after collision resolution.
+// The optional comparison observes the live source and the visual copy together.
+typedef struct {
+	double time;
+	float x, y, angle, vx, vy, steering, throttle;
+	int z;
+} TGMotionPoint;
+
+typedef struct {
+	TGMotionPoint live;
+	float x, y, angle;
+	int z;
+	BOOL shown;
+} TGMotionComparison;
+
+@interface TGMotionCapture : NSObject {
+@public
+	TGSprite *source, *target;
+	TGMotionPoint *points;
+	TGMotionComparison *comparison;
+	int capacity, count, observed, cursor, zOffset;
+	double origin, playback;
+	BOOL overflow;
+}
+- (BOOL)step:(double)now;
+- (NSString *)trace;
+@end
+
+@implementation TGMotionCapture
+- (void)dealloc
+{
+	free(points);
+	free(comparison);
+}
+
+- (BOOL)step:(double)now
+{
+	if (overflow) return NO;
+	if (!count) origin = now;
+	TGMotionPoint live = { now - origin, source.x, source.y, source.rotation,
+		source.velocityX, source.velocityY, source.steering, source.throttle, source.zIndex };
+	if (!observed) {
+		if (count == capacity) {
+			overflow = YES;
+			return NO;
+		}
+		points[count++] = live;
+		if (!target) return NO;
+		playback = now; // The finish and the start of the comparison share one step.
+	}
+	if (observed == capacity) {
+		overflow = YES;
+		target.visible = NO;
+		return NO;
+	}
+	live.time = now - playback;
+	BOOL reordered = NO;
+	BOOL shown = live.time <= points[count - 1].time;
+	if (shown) {
+		while (cursor + 1 < count && points[cursor + 1].time <= live.time) cursor++;
+		TGMotionPoint a = points[cursor], b = points[MIN(cursor + 1, count - 1)];
+		TGRecordedPose pose = TGInterpolatePose((TGRecordedPose){ a.time, a.x, a.y, a.angle, a.z },
+			(TGRecordedPose){ b.time, b.x, b.y, b.angle, b.z }, live.time);
+		reordered = TGApplyPose(target, pose, zOffset);
+	}
+	target.visible = shown;
+	comparison[observed++] = (TGMotionComparison){ live, target.x, target.y, target.rotation, target.zIndex, shown };
+	return reordered;
+}
+
+// Only called on the requesting thread after detaching the take from the scene.
+- (NSString *)trace
+{
+	NSMutableString *text = [NSMutableString stringWithString:@"pass,ms,x,y,degrees,vx,vy,steering,throttle,z,copyX,copyY,copyDegrees,copyZ\n"];
+	for (int i = 0; i < count + observed; i++) {
+		TGMotionComparison *row = i < count ? NULL : comparison + (i - count);
+		TGMotionPoint p = row ? row->live : points[i];
+		[text appendFormat:@"%d,%.6f,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%d", row ? 2 : 1,
+			p.time * 1000, p.x, p.y, p.angle, p.vx, p.vy, p.steering, p.throttle, p.z];
+		if (row && row->shown) {
+			[text appendFormat:@",%.9g,%.9g,%.9g,%d\n", row->x, row->y, row->angle, row->z];
+		} else {
+			[text appendString:@",,,,\n"];
+		}
+	}
+	return text;
+}
+@end
+
+@interface TGMotionTrack : NSObject {
+@public
+	TGSprite *source, *target;
+	TGRecordedPose *live;
+	NSData *replay;
+	int capacity, count, cursor, offset;
+	double now, origin;
+	BOOL overflow;
+}
+- (void)sample;
+- (void)hide;
+- (BOOL)step:(float)dt;
+- (NSMutableData *)split:(double)time keep:(BOOL)keep;
+@end
+
+@implementation TGMotionTrack
+- (void)dealloc
+{
+	free(live);
+}
+
+- (void)sample
+{
+	if (count == capacity) {
+		int drop = count / 2;
+		count -= drop;
+		memmove(live, live + drop, count * sizeof(*live));
+		overflow = YES;
+	}
+	live[count++] = (TGRecordedPose){ now, source.x, source.y, source.rotation, source.zIndex };
+}
+
+- (void)hide
+{
+	if (target.scene == source.scene) target.visible = NO;
+	target = nil;
+	replay = nil;
+}
+
+- (BOOL)step:(float)dt
+{
+	now += dt * 1000.0;
+	[self sample];
+	if (!target) return NO;
+	double time = now - origin;
+	const TGRecordedPose *poses = (const TGRecordedPose *)((const uint8_t *)replay.bytes + 8);
+	int last = (int)((replay.length - 8) / sizeof(*poses)) - 1;
+	if (time > poses[last].time) {
+		[self hide];
+		return NO;
+	}
+	while (cursor < last && poses[cursor+1].time <= time) cursor++;
+	TGRecordedPose p = TGInterpolatePose(poses[cursor], poses[MIN(cursor + 1, last)], time);
+	BOOL changed = TGApplyPose(target, p, offset);
+	target.visible = YES;
+	return changed;
+}
+
+- (NSMutableData *)split:(double)time keep:(BOOL)keep
+{
+	if (!(time > live[0].time && time <= now)) return nil;
+	int b = 1;
+	while (live[b].time < time) b++;
+	TGRecordedPose boundary = TGInterpolatePose(live[b-1], live[b], time);
+	NSMutableData *sealed = nil;
+	if (keep && !overflow) {
+		sealed = [NSMutableData dataWithLength:8 + (b + 1) * sizeof(*live)];
+		TGRecordedPose *poses = (TGRecordedPose *)((uint8_t *)sealed.mutableBytes + 8);
+		memcpy(poses, live, b * sizeof(*live));
+		poses[b] = boundary;
+		for (int i = 0; i <= b; i++) poses[i].time -= origin;
+	}
+	// Preserve frames already simulated after the boundary.
+	if (live[b].time == time) b++;
+	memmove(live + 1, live + b, (count - b) * sizeof(*live));
+	live[0] = boundary;
+	count = 1 + count - b;
+	origin = time;
+	overflow = NO;
+	[self hide];
+	return sealed;
+}
+@end
+
+@interface TGScene ()
+@property (atomic, strong) TGMotionTrack *motionTrack;
+@property (atomic, strong) TGMotionCapture *motion;
+@end
+
 @implementation TGScene {
 	NSMutableArray<TGSprite *> *_sprites;
 	NSMutableArray<TGParticleEmitter *> *_emitters; // guarded by @synchronized(_sprites)
@@ -357,6 +591,12 @@ static float bottomEdge(TGSprite *s)
 	if (self.followTarget == sprite) {
 		self.followTarget = nil; // the camera must not chase (or retain) a sprite that left
 	}
+	// Detach before a removed sprite can be reused, even while paused.
+	TGMotionTrack *track = self.motionTrack;
+	if (track && track->source == sprite) [self endMotionTrack];
+	else if (track && track->target == sprite) [track hide];
+	TGMotionCapture *take = self.motion;
+	if (take && (take->source == sprite || take->target == sprite)) [self endMotionCapture:NO];
 	[sprite markImpactGatesStale];
 	sprite.scene = nil;
 	sprite.attachTarget = nil;
@@ -376,9 +616,146 @@ static float bottomEdge(TGSprite *s)
 	}
 }
 
+- (BOOL)beginMotionTrack:(TGSprite *)sprite capacity:(int)capacity
+{
+	if (!sprite || capacity < 2 || capacity > TGTrackLimit) return NO;
+	TGMotionTrack *track = [TGMotionTrack new];
+	track->source = sprite;
+	track->capacity = capacity;
+	track->live = calloc(capacity, sizeof(TGRecordedPose));
+	if (!track->live) return NO;
+	@synchronized (_sprites) {
+		if (self.motion || self.motionTrack || sprite.scene != self) return NO;
+		[track sample];
+		self.motionTrack = track;
+		return YES;
+	}
+}
+
+- (double)motionTrackTime
+{
+	@synchronized (_sprites) {
+		TGMotionTrack *track = self.motionTrack;
+		return track ? track->now : -1;
+	}
+}
+
+- (double)motionCrossing:(double)x y:(double)y dx:(double)dx dy:(double)dy radius:(double)radius since:(double)since
+{
+	@synchronized (_sprites) {
+		TGMotionTrack *track = self.motionTrack;
+		if (!track) return -1;
+		for (int i = track->count - 1; i > 0 && track->live[i].time >= since; i--) {
+			TGRecordedPose a = track->live[i-1], b = track->live[i];
+			double p = (a.x - x) * dx + (a.y - y) * dy;
+			double q = (b.x - x) * dx + (b.y - y) * dy;
+			if (!(p < 0 && q >= 0)) continue;
+			double t = -p / (q - p);
+			double u = a.x + ((double)b.x - a.x) * t - x;
+			double v = a.y + ((double)b.y - a.y) * t - y;
+			double time = a.time + (b.time - a.time) * t;
+			if (radius > 0 && u*u + v*v <= radius*radius && time - since > TGMinCrossingGap) return time;
+		}
+		return -1;
+	}
+}
+
+- (NSString *)splitMotionTrack:(double)time keep:(BOOL)keep
+{
+	NSMutableData *sealed;
+	@synchronized (_sprites) {
+		sealed = [self.motionTrack split:time keep:keep];
+	}
+	if (!sealed) return nil;
+	uint32_t *header = sealed.mutableBytes;
+	header[0] = TGTrackMagic;
+	header[1] = TGTrackChecksum(sealed);
+	return [sealed base64EncodedStringWithOptions:0];
+}
+
+- (BOOL)playMotionTrack:(TGSprite *)target offset:(int)offset encoded:(NSString *)encoded duration:(int)duration
+{
+	const NSUInteger maxBytes = 8 + TGTrackLimit * sizeof(TGRecordedPose);
+	if (encoded.length > 4 * ((maxBytes + 2) / 3) || duration <= 0) return NO;
+	NSData *data = [[NSData alloc] initWithBase64EncodedString:encoded options:0];
+	if (data.length < 8 + 2 * sizeof(TGRecordedPose) || data.length > maxBytes
+		|| (data.length - 8) % sizeof(TGRecordedPose)) return NO;
+	const uint32_t *header = data.bytes;
+	if (header[0] != TGTrackMagic || header[1] != TGTrackChecksum(data)) return NO;
+	const TGRecordedPose *poses = (const TGRecordedPose *)(header + 2);
+	int n = (int)((data.length - 8) / sizeof(*poses));
+	for (int i = 0; i < n; i++) {
+		TGRecordedPose p = poses[i];
+		if (!(i ? p.time > poses[i-1].time : p.time == 0) || !isfinite(p.time) ||
+			!isfinite(p.x) || !isfinite(p.y) || !isfinite(p.angle)) return NO;
+	}
+	if (fabs(poses[n-1].time - duration) > 1) return NO;
+	@synchronized (_sprites) {
+		TGMotionTrack *track = self.motionTrack;
+		if (!track || !TGCanReplay(self, track->source, target)) return NO;
+		[track hide];
+		track->target = target;
+		track->offset = offset;
+		track->replay = data;
+		track->cursor = 0;
+		return YES;
+	}
+}
+
+- (void)endMotionTrack
+{
+	@synchronized (_sprites) {
+		[self.motionTrack hide];
+		self.motionTrack = nil;
+	}
+}
+
+- (BOOL)startMotionCapture:(TGSprite *)source capacity:(int)capacity
+{
+	if (!source || source.scene != self || capacity < 2 || capacity > TGTrackLimit) return NO;
+	TGMotionCapture *take = [TGMotionCapture new];
+	take->capacity = capacity;
+	take->source = source;
+	take->points = calloc(capacity, sizeof(TGMotionPoint));
+	take->comparison = calloc(capacity, sizeof(TGMotionComparison));
+	if (!take->points || !take->comparison) return NO;
+	@synchronized (_sprites) {
+		if (self.motion || self.motionTrack || source.scene != self) return NO;
+		self.motion = take;
+		return YES;
+	}
+}
+
+- (BOOL)playMotionCapture:(TGSprite *)target zOffset:(int)offset
+{
+	@synchronized (_sprites) {
+		TGMotionCapture *take = self.motion;
+		if (!take || take->target || !take->count || take->count == take->capacity || take->overflow ||
+			!TGCanReplay(self, take->source, target)) return NO;
+		take->target = target;
+		take->zOffset = offset;
+		return YES;
+	}
+}
+
+- (NSString *)endMotionCapture:(BOOL)exportTrace
+{
+	TGMotionCapture *take;
+	@synchronized (_sprites) {
+		take = self.motion;
+		if (!take) return nil;
+		self.motion = nil;
+		if (take->target.scene == self) take->target.visible = NO;
+	}
+	return exportTrace && !take->overflow ? [take trace] : nil;
+}
+
 - (void)clear
 {
 	@synchronized (_sprites) {
+		[self endMotionCapture:NO];
+		[self.motionTrack hide];
+		self.motionTrack = nil;
 		for (TGSprite *s in _sprites) {
 			[s markImpactGatesStale];
 			s.scene = nil;
@@ -636,6 +1013,34 @@ static float bottomEdge(TGSprite *s)
 	// Attachments and wrap normalization teleport sprites: index again
 	[_broadphase rebuild:_tagged wrapWidth:[self worldWrapWidth]];
 	[self checkCollisions:list];
+	if (dt > 0 && self.motionTrack) {
+		@synchronized (_sprites) {
+			TGMotionTrack *track = self.motionTrack;
+			if (track && track->source.scene != self) {
+				[track hide];
+				self.motionTrack = nil;
+			} else if (track) {
+				if (track->target && track->target.scene != self) [track hide];
+				if ([track step:dt]) {
+					_zOrderDirty = YES;
+					_snapshotCache = nil;
+					hasYSort = YES;
+				}
+			}
+		}
+	}
+	if (dt > 0 && self.motion) {
+		@synchronized (_sprites) {
+			TGMotionCapture *take = self.motion;
+			if (take && (take->source.scene != self || (take->target && take->target.scene != self))) {
+				[self endMotionCapture:NO];
+			} else if ([take step:_physicsTime]) {
+				_zOrderDirty = YES;
+				_snapshotCache = nil;
+				hasYSort = YES;
+			}
+		}
+	}
 	[self updateZoom:dt];
 	[self updateFollow:dt];
 	[self applyCameraBounds];

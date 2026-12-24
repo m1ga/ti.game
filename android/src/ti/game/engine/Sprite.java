@@ -358,13 +358,22 @@ public class Sprite
 	// facing up. Lateral grip lower than infinite = the car drifts when
 	// cornering fast.
 	public volatile boolean carMode = false;
+	public volatile float[] wheelContacts;
+	private float contactYaw;
 	public volatile float throttle = 0f;      // -1 (brake/reverse) .. 1 (gas)
 	public volatile float steering = 0f;      // -1 (left) .. 1 (right)
 	public volatile float enginePower = 600f; // forward acceleration, px/s^2
 	public volatile float maxSpeed = 500f;    // px/s (reverse caps at 40%)
 	public volatile float turnRate = 200f;    // deg/s at full steering and speed
+	public volatile float wheelbase = 0f;     // axle spacing in px, 0 keeps turnRate steering
+	public volatile float maxSteeringAngle = 30f; // front wheel angle in degrees at full lock
+	public volatile float maxLateralAcceleration = 0f; // px/s^2, 0 disables the wheelbase cornering limit
 	public volatile float grip = 4f;          // lateral friction, 1/s — lower = more drift
 	public volatile float drag = 0.6f;        // longitudinal friction, 1/s
+	// Optional instrumentation only. Replace the whole array, never mutate it.
+	public volatile float[] gearSpeeds;
+	public volatile int gear;
+	public volatile int engineRpm;
 
 	// Idle animation: a gentle organic wobble — rotation and position
 	// oscillate by up to idleRotation degrees / idleMovement px around the
@@ -617,6 +626,8 @@ public class Sprite
 		float startVelocityY = velocityY;
 		if (carMode) {
 			updateCar(dt);
+		} else if (contactYaw != 0.0f) {
+			contactYaw = 0.0f;
 		}
 		if (angularVelocity != 0f) {
 			rotation += angularVelocity * dt;
@@ -768,45 +779,151 @@ public class Sprite
 		}
 	}
 
+	private static double corneringTraction(double load)
+	{
+		// Smooth the transition from full grip to the acceleration cap over 80–120% load.
+		final double transition = 0.2;
+		if (load <= 1.0 - transition) return 1.0;
+		double margin = Math.max(0.0, 1.0 + transition - load);
+		return (1.0 - margin * margin / (4.0 * transition)) / load;
+	}
+
 	/**
 	 * Arcade top-down car model. Velocity is split into forward and lateral
 	 * components along the car's heading; the engine accelerates forward,
 	 * drag damps forward speed, and grip damps lateral speed. Steering
 	 * effectiveness scales with forward speed (and its sign, so reversing
-	 * steers naturally). Because grip is finite, hard cornering at speed
-	 * leaves residual lateral velocity — the drift.
+	 * steers naturally). With a lateral limit, excess steering demand
+	 * leaves sideways velocity that grip dissipates over subsequent steps.
 	 */
 	private void updateCar(float dt)
 	{
 		double rad = Math.toRadians(rotation);
 		float fwdX = (float) Math.sin(rad);
 		float fwdY = -(float) Math.cos(rad);
-		float rightX = (float) Math.cos(rad);
-		float rightY = (float) Math.sin(rad);
+		float rightX = -fwdY;
+		float rightY = fwdX;
 
 		float vForward = velocityX * fwdX + velocityY * fwdY;
 		float vLateral = velocityX * rightX + velocityY * rightY;
+		float oldForward = vForward;
+		float oldLateral = vLateral;
 
-		float steerFactor = Math.max(-1f, Math.min(1f, vForward / (maxSpeed * 0.25f)));
-		rotation += steering * turnRate * steerFactor * dt;
+		float base = wheelbase;
+		float limit = base > 0f ? maxLateralAcceleration : 0f;
+		float topSpeed = maxSpeed;
+		if (base == 0f) {
+			float steerFactor = Math.max(-1f, Math.min(1f, vForward / (topSpeed * 0.25f)));
+			rotation += steering * turnRate * steerFactor * dt;
+		}
 
 		float motor = throttle * enginePower;
+		float resistance = drag, lateral = grip;
+		float[] wheels = wheelContacts;
+		if (wheels != null && base > 0.0f) {
+			// FL, FR, RL, RR. Sum equal quarter loads and moments about the center.
+			// Lever arms in wheelbase units. Assume a track width of 70% of the wheelbase.
+			final float halfTrack = 0.35f, halfWheelbase = 0.5f;
+			final float maxYawRate = 5.0f, yawDamping = 1.1f; // rad/s and 1/s
+			float drive = 0, rolling = 0, adhesion = 0, torque = 0;
+			int pedal = motor * vForward < 0 ? 1 : 0;
+			for (int k = 0; k < 16; k += 4) {
+				float power = motor * wheels[k + pedal];
+				float friction = wheels[k + 2];
+				float loss = wheels[k + 3];
+				float side = (k & 4) == 0 ? -1.0f : 1.0f;
+				float axle = k < 8 ? 1.0f : -1.0f;
+				drive += power;
+				rolling += loss;
+				adhesion += friction;
+				torque -= side * halfTrack * (power - loss * vForward)
+					+ axle * halfWheelbase * friction * lateral * vLateral;
+			}
+			motor = drive * 0.25f;
+			resistance = rolling * 0.25f;
+			float meanGrip = adhesion * 0.25f;
+			lateral *= meanGrip;
+			// Keep a small steering budget on ice. A zero limit disables the cap.
+			limit *= Math.max(0.05f, meanGrip);
+			contactYaw = Math.max(-maxYawRate, Math.min(maxYawRate,
+				(contactYaw + torque * dt / base) / (1.0f + (yawDamping + lateral) * dt)));
+			if (Math.abs(vForward) + Math.abs(vLateral) < 0.1f) contactYaw = 0;
+		} else {
+			contactYaw = 0;
+		}
 		vForward += motor * dt;
-		vForward -= vForward * Math.min(1f, drag * dt);
-		vLateral -= vLateral * Math.min(1f, grip * dt);
+		vForward -= vForward * Math.min(1f, resistance * dt);
+		vLateral -= vLateral * Math.min(1f, lateral * dt);
 
-		if (vForward > maxSpeed) {
-			vForward = maxSpeed;
-		} else if (vForward < -maxSpeed * 0.4f) {
-			vForward = -maxSpeed * 0.4f;
+		// With slip, cap the entire velocity once, preserving its direction.
+		if (vForward > topSpeed && limit == 0f) {
+			vForward = topSpeed;
+		} else if (vForward < -topSpeed * 0.4f) {
+			vForward = -topSpeed * 0.4f;
+		}
+
+		// Bicycle model: the signed distance traveled this step determines
+		// the heading change. A fixed steering angle gives a fixed radius.
+		if (base > 0f) {
+			float input = Math.max(-1f, Math.min(1f, steering));
+			double angle = Math.toRadians(input * maxSteeringAngle);
+			if (limit > 0f) {
+				double speed = Math.hypot(vForward, vLateral);
+				if (speed > topSpeed && topSpeed >= 0f) {
+					vForward = (float) (vForward * (topSpeed / speed));
+					vLateral = (float) (vLateral * (topSpeed / speed));
+					speed = topSpeed;
+				}
+				double yaw = vForward * Math.tan(angle) / base;
+				double load = Math.abs(yaw) * speed / limit;
+				double traction = corneringTraction(load);
+				if (traction < 1.0 || oldLateral != 0.0f) {
+					yaw *= traction;
+
+					// The tires transmit only part of the body's turn to the
+					// velocity. Grip recovery shares the same acceleration budget.
+					double recovery = oldLateral != 0f && oldForward * vForward > 0f
+						? Math.atan2(oldForward * vLateral - oldLateral * vForward,
+									 oldForward * vForward + oldLateral * vLateral) : 0.0;
+					double bound = speed > 0.0 ? limit * dt / speed : 0.0;
+					double turn = yaw * dt;
+					// The unmet fraction adds slip, but at least half the turn
+					// reaches the velocity so countersteering remains effective.
+					double transmitted = turn / (1.0 + (1.0 - traction));
+					double motion = Math.max(-bound, Math.min(bound, recovery + transmitted));
+					double slip = turn + recovery - motion;
+					double c = Math.cos(slip), s = Math.sin(slip);
+					float forward = vForward;
+					vForward = (float) (forward * c + vLateral * s);
+					vLateral = (float) (vLateral * c - forward * s);
+				}
+				rotation += (float) Math.toDegrees(yaw * dt);
+			} else {
+				rotation += (float) Math.toDegrees(vForward * dt * Math.tan(angle) / base);
+			}
+		}
+
+		if (contactYaw != 0) {
+			float twist = contactYaw * dt;
+			rotation += (float) Math.toDegrees(twist);
+			// Body rotation must not instantly rotate the momentum.
+			float c = (float) Math.cos(twist), s = (float) Math.sin(twist);
+			float forward = vForward;
+			vForward = forward * c + vLateral * s;
+			vLateral = vLateral * c - forward * s;
+		}
+
+		float[] speeds = gearSpeeds;
+		if (speeds != null) {
+			updateGears(vForward, speeds);
 		}
 
 		// Recompose along the (updated) heading
 		rad = Math.toRadians(rotation);
 		fwdX = (float) Math.sin(rad);
 		fwdY = -(float) Math.cos(rad);
-		rightX = (float) Math.cos(rad);
-		rightY = (float) Math.sin(rad);
+		rightX = -fwdY;
+		rightY = fwdX;
 		driveX += fwdX * motor;
 		driveY += fwdY * motor;
 		driveTolerance += Math.abs(motor);
@@ -818,6 +935,29 @@ public class Sprite
 		if (skidMarks) {
 			emitSkidMarks(fwdX, fwdY, rightX, rightY, vLateral, threshold);
 		}
+	}
+
+	/** Simulated tachometer. Use the car's forward speed, excluding sideways drift. */
+	private void updateGears(float speed, float[] speeds)
+	{
+		int next = 0;
+		float revs = 0f;
+		if (speed >= 1f) {
+			next = Math.max(1, Math.min(gear, speeds.length));
+			while (next < speeds.length && speed >= speeds[next - 1]) {
+				next++;
+			}
+			// Leave a gap between shifts so a small speed change can't flip gears.
+			while (next > 1 && speed < 0.8f * speeds[next - 2]) {
+				next--;
+			}
+			revs = speed / speeds[next - 1];
+		} else if (speed <= -1f) {
+			next = -1;
+			revs = -speed / (0.4f * speeds[speeds.length - 1]);
+		}
+		gear = next;
+		engineRpm = Math.round(900f + (7500f - 900f) * Math.min(1f, revs));
 	}
 
 	/** Appends one trail segment per rear tire while drifting. GL thread. */

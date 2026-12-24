@@ -5,7 +5,10 @@
 //   Platformer: run & jump onto platforms with on-screen controls or a Bluetooth gamepad
 //   Plinko: circular pegs, impact sounds, and random one/ten-chip controls
 //   Volley: Blobby Volley style — you vs. a simple computer player
-//   Racing: pixel top-down racer with pixel snapping, drifting, checkpoints and laps
+//   For split traction in Racing, assign car.wheelContacts after creation:
+//   [1,1,1,0.52, 0.6,0.5,0.65,1, 1,1,1,0.52, 0.6,0.5,0.65,1] (right wheels on dirt).
+//   Racing: pixel top-down racer with wheelbase steering, a lateral acceleration limit, pixel snapping, drifting, gears, RPM, checkpoints and laps
+//   Racing (Advanced): wheel profiles, per-tire surfaces, suspension damage, tire smoke and turbo
 //   Cards: select three cards from your hand and play them to the middle
 //   Asteroids: turn/thrust/shoot — Newtonian flight with screen wrapping
 //   Zelda: top-down tile level — solid house/water, depth-sorted trees
@@ -35,49 +38,12 @@
 //   Slopes: hitboxShape 'rotatedRect' on tilted ramps — a crate and a ball riding down them
 //   Circular world: seamless world, camera, TileLayer and collisions at both edges
 
-var demos = [
-	{ title: 'Asteroids', start: require('/asteroids') },
-	{ title: 'Basic demo', start: require('/basic') },
-	{ title: 'Bingo drum', start: require('/drum') },
-	{ title: 'Blend & flash', start: require('/blend') },
-	{ title: L('demo_camera'), start: require('/camera') },
-	{ title: 'Cards', start: require('/cards') },
-	{ title: 'Circle solids', start: require('/circles') },
-	{ title: 'Demoscene', start: require('/demoscene') },
-	{ title: 'Flappy pig', start: require('/flappy') },
-	{ title: 'Flip', start: require('/flip') },
-	{ title: L('demo_hitbox'), start: require('/hitbox') },
-	{ title: 'Maze (A*)', start: require('/maze') },
-	{ title: L('demo_particles'), start: require('/particles') },
-	{ title: 'Path & chain', start: require('/path') },
-	{ title: 'Platformer', start: require('/platformer') },
-	{ title: 'Plinko', start: require('/plinko') },
-	{ title: 'Pool', start: require('/pool') },
-	{ title: 'Point & click', start: require('/pointclick') },
-	{ title: 'Puzzle demo', start: require('/puzzle') },
-	{ title: L('push_title'), start: require('/push-boxes') },
-	{ title: L('demo_racing'), start: require('/racing') },
-	{ title: 'Raycast', start: require('/raycast') },
-	{ title: 'Rhythm', start: require('/rhythm') },
-	{ title: 'Scene queries', start: require('/queries') },
-	{ title: 'Rope', start: require('/rope') },
-	{ title: 'Skate', start: require('/skate') },
-	{ title: 'Slopes', start: require('/slopes') },
-	{ title: 'Swept collision', start: require('/swept') },
-	{ title: L('demo_text'), start: require('/text') },
-	{ title: 'Tile map (120x90)', start: require('/tilemap') },
-	{ title: 'Time scale', start: require('/timescale') },
-	{ title: 'Top-Down Level', start: require('/topdown') },
-	{ title: 'Trigger zones', start: require('/zones') },
-	{ title: 'Volley', start: require('/volley') },
-	{ title: 'Wind (gravityX)', start: require('/wind') },
-	{ title: 'World wrap X', start: require('/worldwrap') }
-];
-
-// External-input demo has no touch controls; keep the mobile launcher touch-friendly.
-if (Ti.Platform.osname === 'macos') {
-	demos.unshift({ title: 'Configurable input', start: require('/inputmap') });
-}
+// Motion recording
+//   To compare consecutive laps, use view.startMotionCapture(car, 12000)
+//   at the first crossing, view.playMotionCapture(visualCopy, -1) at the next,
+//   and view.endMotionCapture(true) at the finish for a diagnostic CSV.
+//   For a reusable ghost, beginMotionTrack records poses and splitMotionTrack
+//   returns a segment for playMotionTrack. See the motion reference in README.md.
 
 var win = Ti.UI.createWindow({
 	backgroundColor: '#202030',
@@ -86,50 +52,167 @@ var win = Ti.UI.createWindow({
 	theme: "Theme.Titanium.DayNight.NoTitleBar"
 });
 
-win.add(Ti.UI.createLabel({
-	text: 'ti.game examples',
-	color: '#fff',
-	extendSafeArea: false,
-	font: { fontSize: 24, fontWeight: 'bold' },
-	top: 20
-}));
-
-const sv = Ti.UI.createScrollView({
-  layout: "vertical",
-  top: 40,
-  bottom: 40,
-  contentHeight: Ti.UI.SIZE,
-  width: Ti.UI.FILL
-})
-
-win.add(sv);
-
-// Two demos per row
-var row = null;
-demos.forEach(function (demo, index) {
-	if (index % 2 === 0) {
-		row = Ti.UI.createView({
-			layout: 'horizontal',
-			horizontalWrap: false,
-			width: Ti.UI.FILL,
-			height: Ti.UI.SIZE,
-			top: index === 0 ? 20 : 10
-		});
-		sv.add(row);
-	}
-	var button = Ti.UI.createButton({
-		title: demo.title,
-		left: '3%',
-		width: '46%',
-		color: '#fff',
-		backgroundColor: '#000',
-		borderColor: '#fff',
-		borderWidth: 1
-	});
-	button.addEventListener('click', function () {
-		demo.start();
-	});
-	row.add(button);
+var header = Ti.UI.createView({ width: '92%', height: Ti.UI.SIZE, top: 12 });
+var title = Ti.UI.createView({
+	layout: 'horizontal', left: 0, width: Ti.UI.SIZE, height: Ti.UI.SIZE
 });
+title.add(Ti.UI.createLabel({
+	text: L('examples_brand'), color: '#fafaff',
+	font: { fontSize: 21, fontWeight: 'bold' }
+}));
+title.add(Ti.UI.createLabel({
+	text: L('examples_title'), left: 5, color: '#b6b6cf', font: { fontSize: 21 }
+}));
+header.add(title);
+var total = Ti.UI.createLabel({
+	right: 0, color: '#b6b6cf', font: { fontSize: 13 }
+});
+header.add(total);
+win.add(header);
 
+var menu = Ti.UI.createScrollView({
+	layout: 'vertical', top: 8, bottom: 16,
+	contentHeight: Ti.UI.SIZE, width: '92%'
+});
+win.add(menu);
+
+var normalStyle = { color: '#fafaff', backgroundColor: '#303045', borderColor: '#414159' };
+var activeStyle = { color: '#7ce4d7', backgroundColor: '#264045', borderColor: '#7ce4d7' };
+var lastOpened;
+var demoCount = 0;
+
+function handleDemoTouch(e) {
+	var button = e.source;
+	if (button === lastOpened) return;
+
+	// Keep the highlight until click when the finger lifts inside the button.
+	if (e.type === 'touchend') {
+		var bounds = button.rect;
+		if (e.x >= 0 && e.y >= 0 && e.x < bounds.width && e.y < bounds.height) return;
+	}
+	button.applyProperties(e.type === 'touchstart' ? activeStyle : normalStyle);
+}
+
+function addSection(title, demos) {
+	if (demoCount > 0) {
+		menu.add(Ti.UI.createView({
+			width: Ti.UI.FILL, height: 1, top: 15, backgroundColor: '#37374c'
+		}));
+	}
+	demoCount += demos.length;
+	var heading = Ti.UI.createView({
+		width: Ti.UI.FILL, height: Ti.UI.SIZE, top: 14, bottom: 6
+	});
+	heading.add(Ti.UI.createLabel({
+		text: title, left: 0, height: Ti.UI.SIZE,
+		color: '#7ce4d7', font: { fontSize: 16, fontWeight: 'bold' }
+	}));
+	heading.add(Ti.UI.createLabel({
+		text: String(demos.length), right: 0, width: 26, height: 22,
+		textAlign: 'center', font: { fontSize: 13 }, color: '#b6b6cf',
+		backgroundColor: '#303045', borderRadius: 8
+	}));
+	menu.add(heading);
+	demos.sort(function (a, b) {
+		return a.title.localeCompare(b.title);
+	});
+	var row;
+	demos.forEach(function (demo, index) {
+		if (index % 2 === 0) {
+			row = Ti.UI.createView({
+				layout: 'horizontal', horizontalWrap: false,
+				width: Ti.UI.FILL, height: Ti.UI.SIZE, top: 8
+			});
+			menu.add(row);
+		}
+		var single = index % 2 === 0 && index === demos.length - 1;
+		var button = Ti.UI.createButton(Object.assign({
+			title: demo.title, left: index % 2 ? '2%' : 0, width: single ? '100%' : '49%',
+			height: 48, font: { fontSize: 14 }, borderWidth: 1, borderRadius: 12,
+			touchFeedback: false, backgroundSelectedColor: activeStyle.backgroundColor
+		}, normalStyle));
+
+		button.addEventListener('touchstart', handleDemoTouch);
+		button.addEventListener('touchend', handleDemoTouch);
+		button.addEventListener('touchcancel', handleDemoTouch);
+		button.addEventListener('click', function () {
+			if (lastOpened && lastOpened !== button) {
+				lastOpened.applyProperties(normalStyle);
+			}
+			// Keyboard and accessibility clicks can arrive without a touch.
+			if (button.color !== activeStyle.color) button.applyProperties(activeStyle);
+			lastOpened = button;
+			demo.start();
+		});
+		row.add(button);
+	});
+}
+
+var input = [
+	{ title: L('demo_basic'), start: require('/basic') },
+	{ title: L('demo_cards'), start: require('/cards') },
+	{ title: L('demo_pointclick'), start: require('/pointclick') },
+	{ title: L('demo_puzzle'), start: require('/puzzle') }
+];
+// External-input demo has no touch controls.
+if (Ti.Platform.osname === 'macos') {
+	input.push({ title: L('demo_inputmap'), start: require('/inputmap') });
+}
+addSection(L('examples_input'), input);
+
+addSection(L('examples_physics'), [
+	{ title: L('push_title'), start: require('/push-boxes') },
+	{ title: L('demo_drum'), start: require('/drum') },
+	{ title: L('demo_circles'), start: require('/circles') },
+	{ title: L('demo_hitbox'), start: require('/hitbox') },
+	{ title: L('demo_rope'), start: require('/rope') },
+	{ title: L('demo_slopes'), start: require('/slopes') },
+	{ title: L('demo_swept'), start: require('/swept') },
+	{ title: L('demo_wind'), start: require('/wind') }
+]);
+
+addSection(L('examples_motion'), [
+	{ title: L('demo_flip'), start: require('/flip') },
+	{ title: L('motion_title'), start: require('/motion-replay') },
+	{ title: L('demo_path'), start: require('/path') },
+	{ title: L('demo_timescale'), start: require('/timescale') }
+]);
+
+addSection(L('examples_graphics'), [
+	// Tap the meadow to compare litBase and litBody under primary and accent lighting.
+	{ title: L('demo_blend'), start: require('/blend') },
+	{ title: L('demo_demoscene'), start: require('/demoscene') },
+	{ title: L('light_title'), start: require('/lighting') },
+	{ title: L('demo_particles'), start: require('/particles') },
+	{ title: L('demo_text'), start: require('/text') }
+]);
+
+addSection(L('examples_maps'), [
+	{ title: L('demo_camera'), start: require('/camera') },
+	{ title: L('demo_maze'), start: require('/maze') },
+	{ title: L('demo_raycast'), start: require('/raycast') },
+	{ title: L('demo_queries'), start: require('/queries') },
+	{ title: L('demo_tilemap'), start: require('/tilemap') },
+	{ title: L('demo_topdown'), start: require('/topdown') },
+	{ title: L('demo_zones'), start: require('/zones') },
+	{ title: L('demo_worldwrap'), start: require('/worldwrap') }
+]);
+
+addSection(L('examples_arcade'), [
+	{ title: L('demo_asteroids'), start: require('/asteroids') },
+	{ title: L('demo_flappy'), start: require('/flappy') },
+	{ title: L('demo_platformer'), start: require('/platformer') },
+	{ title: L('demo_plinko'), start: require('/plinko') },
+	{ title: L('demo_pool'), start: require('/pool') },
+	{ title: L('demo_rhythm'), start: require('/rhythm') },
+	{ title: L('demo_skate'), start: require('/skate') },
+	{ title: L('demo_volley'), start: require('/volley') }
+]);
+
+addSection(L('examples_racing'), [
+	{ title: L('demo_racing'), start: require('/racing') },
+	{ title: L('ra_title'), start: require('/racing-advanced') }
+]);
+
+total.text = String.format(L('examples_total'), demoCount);
 win.open();

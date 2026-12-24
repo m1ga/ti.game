@@ -55,20 +55,35 @@ module.exports = function () {
 
 		// Bright meadow strip behind the multiply/screen rows — multiply
 		// over the near-black window background would just go black
-		gameView.add(Game.createSprite({
+		var meadow = Game.createSprite({
 			sheet: meadowSheet,
 			x: W * 0.5,
 			y: H * 0.59,
 			width: W,
 			height: H * 0.36,
 			zIndex: -1
-		}));
+		});
+		gameView.add(meadow);
+		var illuminated = false;
+		var lamps = [];
+		meadow.addEventListener('tap', function () {
+			illuminated = !illuminated;
+			meadow.tintColor = illuminated ? '#172449' : '#fff';
+			meadow.blend = illuminated ? 'lit' : 'normal';
+			ships.forEach(function (ship, index) {
+				ship.tintColor = illuminated ? '#6477ae' : '#fff';
+				ship.blend = illuminated ? (index % 2 ? 'litBody' : 'litBase') : 'normal';
+			});
+			lamps.forEach(function (item) {
+				item.sprite.blend = illuminated ? (item.original === 'screen' ? 'lightAccent' : 'light') : item.original;
+			});
+		});
 
 		// --- Blend rows: identical except for the blend property ----------
 
 		function sparkRow(y, blend) {
 			TINTS.forEach(function (tint, index) {
-				gameView.add(Game.createSprite({
+				var spark = Game.createSprite({
 					sheet: sparkSheet,
 					x: W * (0.32 + index * 0.18), // close enough to overlap
 					y: y,
@@ -82,7 +97,9 @@ module.exports = function () {
 					idleRotation: 0,
 					idleMovement: W * 0.03,
 					idleSpeed: 0.5
-				}));
+				});
+				if (blend === 'multiply' || blend === 'screen') lamps.push({ sprite: spark, original: blend });
+				gameView.add(spark);
 			});
 		}
 		sparkRow(H * 0.14, 'normal');

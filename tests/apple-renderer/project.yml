@@ -1,7 +1,7 @@
 name: RendererTests
 options:
   deploymentTarget:
-    iOS: '15.0'
+    iOS: '16.0'
 settings:
   base:
     CLANG_ENABLE_OBJC_ARC: YES
@@ -32,6 +32,8 @@ targets:
       - path: ../../ios/Classes
         includes:
           - TGScene.m
+          - TGBroadphase.m
+          - TGGlowMaskCache.m
           - TGSceneRenderer.m
           - TGDefaultFont.m
           - TGFrameStats.m

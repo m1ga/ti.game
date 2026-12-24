@@ -54,4 +54,4 @@ schemes:
       targets: [InputTests]
 ''')
 subprocess.run(['xcodegen','generate','--spec',str(out/'project.yml')],check=True)
-raise SystemExit(subprocess.run(['xcodebuild','test','-project',str(out/'InputTests.xcodeproj'),'-scheme','InputTests','-destination',args.destination,'-derivedDataPath',str(out/'DerivedData'),'SUPPORTS_MACCATALYST=YES','IPHONEOS_DEPLOYMENT_TARGET=15.0']).returncode)
+raise SystemExit(subprocess.run(['xcodebuild','test','-project',str(out/'InputTests.xcodeproj'),'-scheme','InputTests','-destination',args.destination,'-derivedDataPath',str(out/'DerivedData'),'SUPPORTS_MACCATALYST=YES','IPHONEOS_DEPLOYMENT_TARGET=16.0']).returncode)

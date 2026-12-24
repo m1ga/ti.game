@@ -202,6 +202,13 @@ public class PostEffect
 		return complete;
 	}
 
+	/** End an offscreen capture without compositing it. */
+	int endCapture()
+	{
+		GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, previousFbo);
+		return fboTexture;
+	}
+
 	/** Draw the captured scene to the screen through the effect shader. */
 	public void finish(int mode, float tintR, float tintG, float tintB,
 					   float intensity, float time)
