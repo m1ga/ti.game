@@ -418,9 +418,14 @@ when appropriate; no special cleanup is required for the `GameView` renderer.
   smoothing })` walks the sprite along the points (`{ x, y }` objects or
   `[x, y]` pairs) natively at `speed` px/s — enemy patrol routes and
   bullet arcs with zero per-frame bridge traffic. `loop` runs a closed
-  circuit, `rotate` turns the sprite to face along the path, `smoothing`
-  rounds corners with that radius in px (precomputed once, not per
-  frame). A non-looping run fires `pathcomplete` at the end;
+  circuit. Set `rotate: true` to face the sprite along the path.
+  Here `smoothing` is a distance in world pixels. For example,
+  `smoothing: 20` cuts up to 20 px from each side of a corner, capped at
+  half the shorter adjacent segment. The engine precomputes the rounded
+  corners and uses the Bézier tangent to turn the sprite as it moves.
+  With `smoothing: 0` (the default), the heading changes at each waypoint.
+  The separate `smoothing` flag on a sprite sheet controls texture filtering.
+  A non-looping run fires `pathcomplete` at the end;
   `followPath(null)` stops in place. Path movement counts into the
   frame delta, so a path-driven platform still carries its riders.
 - **Tweens**: `sprite.animate({ x, y, scale, rotation, opacity, glowOpacity,

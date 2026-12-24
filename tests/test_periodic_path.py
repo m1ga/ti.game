@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run real Sprite.update and Path.advance through seam crossings on both twins.
+"""Run real Sprite.update and Path.advance through seam crossings and turns on both twins.
 Render collaborators are stubs; path interpolation and frame deltas are native.
 Run: python3 tests/test_periodic_path.py
 """
@@ -27,6 +27,29 @@ def run():
  }
  Sprite fixed=new Sprite();fixed.x=990;fixed.screenFixed=true;fixed.wrapWorldX=true;fixed.scene=new Scene();fixed.scene.worldWrapXEnabled=true;
  fixed.path=Path.build(new float[]{990,1100},new float[]{0,0},0,false,false,1080);fixed.update(1f/60);close(fixed.x,1008,"screen-fixed path is absolute");
+ // At the midpoint of a symmetric turn the tangent bisects the corner.
+ float[] out=new float[3], x={0,100,100}, y={0,0,100};
+ Path turn=Path.build(x,y,20,false,true,1);
+ turn.advance(turn.totalLength/2,out);
+ close(out[0],95,"turn x");close(out[1],5,"turn y");close(out[2],135,"turn heading");
+ Path sharp=Path.build(x,y,0,false,true,1);
+ sharp.advance(99,out);close(out[2],90,"before sharp turn");
+ sharp.advance(2,out);close(Math.abs(out[2]),180,"after sharp turn");
+
+ // Path & chain at 60 Hz. Include the loop seam and the +/-180 degree crossing.
+ float[] sx={360,648,360,72}, sy={82.62f,275.4f,468.18f,275.4f};
+ Path ship=Path.build(sx,sy,86.4f,true,true,252);
+ Path reference=Path.build(sx,sy,86.4f,true,false,252);
+ float[] pos=new float[3];
+ ship.advance(0,out);
+ float maxTurn=0;
+ for(int i=0;i<300;i++) {
+   float last=out[2];
+   ship.advance(1f/60,out);reference.advance(1f/60,pos);
+   check(out[0]==pos[0] && out[1]==pos[1],"rotation preserves position");
+   maxTurn=Math.max(maxTurn,Math.abs((out[2]-last+540)%360-180));
+ }
+ check(maxTurn>0 && maxTurn<10,"ship degrees per frame: "+maxTurn);
  System.out.println("Java: "+(checks-failures)+"/"+checks+" passed");if(failures>0)System.exit(1);
  }}
 '''
@@ -45,6 +68,26 @@ int main(void){@autoreleasepool {
  }
  TGSprite *fixed=sprite();fixed.x=990;fixed.screenFixed=YES;fixed.wrapWorldX=YES;fixed.scene=[TGScene new];fixed.scene.worldWrapXEnabled=YES;
  float xs[]={990,1100},ys[]={0,0};fixed.path=[TGPath buildWithPointsX:xs y:ys count:2 smoothing:0 loop:NO rotate:NO speed:1080];[fixed update:1.0f/60];closeEnough(fixed.x,1008,"screen fixed absolute");
+ float out[3], x[]={0,100,100}, y[]={0,0,100};
+ TGPath *turn=[TGPath buildWithPointsX:x y:y count:3 smoothing:20 loop:NO rotate:YES speed:1];
+ [turn advance:turn.totalLength/2 out:out];
+ closeEnough(out[0],95,"turn x");closeEnough(out[1],5,"turn y");closeEnough(out[2],135,"turn heading");
+ TGPath *sharp=[TGPath buildWithPointsX:x y:y count:3 smoothing:0 loop:NO rotate:YES speed:1];
+ [sharp advance:99 out:out];closeEnough(out[2],90,"before sharp turn");
+ [sharp advance:2 out:out];closeEnough(fabsf(out[2]),180,"after sharp turn");
+
+ float sx[]={360,648,360,72}, sy[]={82.62f,275.4f,468.18f,275.4f};
+ TGPath *ship=[TGPath buildWithPointsX:sx y:sy count:4 smoothing:86.4f loop:YES rotate:YES speed:252];
+ TGPath *reference=[TGPath buildWithPointsX:sx y:sy count:4 smoothing:86.4f loop:YES rotate:NO speed:252];
+ float pos[3], maxTurn=0;
+ [ship advance:0 out:out];
+ for(int i=0;i<300;i++) {
+   float last=out[2];
+   [ship advance:1.0f/60 out:out];[reference advance:1.0f/60 out:pos];
+   check(out[0]==pos[0] && out[1]==pos[1],"rotation preserves position");
+   maxTurn=fmaxf(maxTurn,fabsf(remainderf(out[2]-last,360)));
+ }
+ check(maxTurn>0 && maxTurn<10,"ship degrees per frame");
  printf("Obj-C: %d/%d passed\n",checks-failures,checks);return failures?1:0;}}
 '''
     fields='x y velocityX velocityY rotation angularVelocity thrust gravity gravityX linearDamping maxSpeed throttle enginePower steering turnRate grip drag skidThreshold frameAccelX frameAccelY frameDeltaX frameDeltaY wrapShift wrapX flashRemaining maxFallSpeed'.split()
