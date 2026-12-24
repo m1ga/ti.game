@@ -520,7 +520,7 @@ public class SpriteBatch
 			x1, y1, u1, v0,
 			x2, y2, u0, v1,
 			x3, y3, u1, v1,
-			maskPass ? alpha : s.tintR * alpha, maskPass ? alpha : s.tintG * alpha, maskPass ? alpha : s.tintB * alpha, alpha);
+			s.tintR * alpha, s.tintG * alpha, s.tintB * alpha, alpha);
 
 		// Flash: the silhouette shader stamps a solid-color copy of the
 		// frame on top, fading out as flashRemaining runs down — reads as
@@ -781,6 +781,11 @@ public class SpriteBatch
 						 float x3, float y3, float u3, float v3,
 						 float r, float g, float b, float a)
 	{
+		// The light mask stores coverage, not color: tints, flashes and
+		// glows must not leak into its RGB channels.
+		if (maskPass) {
+			r = g = b = a;
+		}
 		// A negative vertex alpha marks the top of the artwork. The vertex
 		// shader restores opacity before interpolation. No extra buffer or
 		// per-frame uniforms, including for mirrored frames in an atlas.
