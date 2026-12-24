@@ -10,9 +10,12 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
+import android.view.Window;
+import android.view.WindowManager;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.WeakHashMap;
 
 import org.appcelerator.kroll.KrollDict;
 import org.appcelerator.kroll.KrollProxy;
@@ -44,6 +47,10 @@ public final class TiGameView extends TiUIView implements TiLifecycle.OnLifecycl
 	private static final Object activeViewsLock = new Object();
 	private static final ArrayList<WeakReference<TiGameView>> activeViews = new ArrayList<>();
 
+	// UI thread only. Remember which window preferences belong to this module.
+	private static final WeakHashMap<Window, Float> requestedRates = new WeakHashMap<>();
+	private boolean visible;
+	private volatile boolean renderingPaused;
 	private final GLSurfaceView glView;
 	private final FrameScheduler frames;
 	private final InputResolver input;
@@ -116,11 +123,23 @@ public final class TiGameView extends TiUIView implements TiLifecycle.OnLifecycl
 			{
 				super.onAttachedToWindow();
 				frames.setAttached(true);
+				visible = isShown() && getWindowVisibility() == VISIBLE;
+				updateWindowRate();
+			}
+
+			@Override
+			public void onVisibilityAggregated(boolean isVisible)
+			{
+				super.onVisibilityAggregated(isVisible);
+				visible = isVisible;
+				updateWindowRate();
 			}
 
 			@Override
 			protected void onDetachedFromWindow()
 			{
+				visible = false;
+				updateWindowRate();
 				frames.setAttached(false);
 				super.onDetachedFromWindow();
 			}
@@ -209,9 +228,67 @@ public final class TiGameView extends TiUIView implements TiLifecycle.OnLifecycl
 		return gamepadController;
 	}
 
+	public void setMaxFps(int fps)
+	{
+		renderer.setMaxFps(fps);
+		updateWindowRate();
+	}
+
+	// A cap alone cannot make Choreographer tick faster. Only opt in for
+	// explicit high caps, and share the window across visible game views.
+	private void updateWindowRate()
+	{
+		if (!TiApplication.isUIThread()) {
+			TiMessenger.postOnMain(this::updateWindowRate);
+			return;
+		}
+		if (lifecycleActivity == null) {
+			return;
+		}
+		Window window = lifecycleActivity.getWindow();
+		Float previous = requestedRates.get(window);
+		WindowManager.LayoutParams attrs = window.getAttributes();
+		if (attrs.preferredRefreshRate != (previous == null ? 0f : previous)) {
+			// The host app supplied or changed its own preference.
+			requestedRates.remove(window);
+			return;
+		}
+		int cap = 0;
+		synchronized (activeViewsLock) {
+			for (WeakReference<TiGameView> ref : activeViews) {
+				TiGameView view = ref.get();
+				if (view != null && view.lifecycleActivity == lifecycleActivity
+						&& view.visible && !view.renderingPaused && !view.renderingShutdown) {
+					cap = Math.max(cap, view.renderer.getMaxFps());
+				}
+			}
+		}
+		float rate = 0f;
+		Display display = window.getDecorView().getDisplay();
+		if (cap > 60 && display != null && attrs.preferredDisplayModeId == 0) {
+			for (float hz : display.getSupportedRefreshRates()) {
+				if (Math.round(hz) == cap) {
+					rate = hz;
+					break;
+				}
+			}
+		}
+		if (rate != attrs.preferredRefreshRate) {
+			if (rate == 0f) {
+				requestedRates.remove(window);
+			} else {
+				requestedRates.put(window, rate);
+			}
+			attrs.preferredRefreshRate = rate;
+			window.setAttributes(attrs);
+		}
+	}
+
 	public void pauseRendering()
 	{
 		if (!renderingShutdown) {
+			renderingPaused = true;
+			updateWindowRate();
 			frames.setPaused(true);
 			glView.onPause();
 		}
@@ -220,6 +297,8 @@ public final class TiGameView extends TiUIView implements TiLifecycle.OnLifecycl
 	public void resumeRendering()
 	{
 		if (!renderingShutdown) {
+			renderingPaused = false;
+			updateWindowRate();
 			glView.onResume();
 			frames.setPaused(false);
 		}
@@ -247,6 +326,7 @@ public final class TiGameView extends TiUIView implements TiLifecycle.OnLifecycl
 			@Override
 			public void run()
 			{
+				updateWindowRate();
 				glView.setOnTouchListener(null);
 				ViewParent parent = glView.getParent();
 				if (parent instanceof ViewGroup) {

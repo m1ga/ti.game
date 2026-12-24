@@ -72,7 +72,7 @@ public class GameViewProxy extends TiViewProxy
 		gameView = new TiGameView(this, scene);
 		gameView.getLayoutParams().autoFillsWidth = true;
 		gameView.getLayoutParams().autoFillsHeight = true;
-		gameView.getRenderer().setMaxFps(maxFps);
+		gameView.setMaxFps(maxFps);
 		gameView.getGamepadController().setDeadzone(gamepadDeadzone);
 		gameView.getGamepadController().setStickThresholds(gamepadStickPress, gamepadStickRelease);
 		// Titanium only delivers eventListenerAdded once the proxy has a view
@@ -273,7 +273,7 @@ public class GameViewProxy extends TiViewProxy
 	{
 		maxFps = Math.max(0, value);
 		if (gameView != null) {
-			gameView.getRenderer().setMaxFps(maxFps);
+			gameView.setMaxFps(maxFps);
 		}
 	}
 
