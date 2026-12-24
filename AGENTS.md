@@ -13,11 +13,11 @@ docs in the README.
 
 ```bash
 cd android
-ti build -p android --build-only --sdk 13.4.1.GA   # compiles Java + packages android/dist/ti.game-android-<version>.zip
-ti build -p android --sdk 13.4.1.GA                # runs example/app.js as a test app (needs device/emulator)
+ti build -p android --build-only --sdk 14.0.1.GA   # compiles Java + packages android/dist/ti.game-android-<version>.zip
+ti build -p android --sdk 14.0.1.GA                # runs example/app.js as a test app (needs device/emulator)
 ```
 
-Build both modules with Titanium SDK `13.4.1.GA`. The package manifests declare
+Build both modules with Titanium SDK `14.0.1.GA`. The package manifests declare
 `minsdk: 13.4.0`; compiling with an older SDK does not lower that requirement.
 
 Native regression fixtures live under `tests/`; Apple GPU/XCTest fixtures are in

@@ -52,6 +52,61 @@
 	return @"ti.game.GameView";
 }
 
+- (NSNumber *)beginMotionTrack:(NSArray *)args
+{
+	if (args.count != 2 || ![args[0] isKindOfClass:[TiGameSpriteProxy class]]) return @NO;
+	return @([_scene beginMotionTrack:((TiGameSpriteProxy *)args[0]).sprite capacity:[TiUtils intValue:args[1]]]);
+}
+
+- (NSNumber *)motionTrackTime:(id)unused
+{
+	return @([_scene motionTrackTime]);
+}
+
+- (NSNumber *)motionCrossing:(NSArray *)args
+{
+	if (args.count != 6) return @(-1);
+	return @([_scene motionCrossing:[TiUtils doubleValue:args[0]] y:[TiUtils doubleValue:args[1]]
+		dx:[TiUtils doubleValue:args[2]] dy:[TiUtils doubleValue:args[3]]
+		radius:[TiUtils doubleValue:args[4]] since:[TiUtils doubleValue:args[5]]]);
+}
+
+- (NSString *)splitMotionTrack:(NSArray *)args
+{
+	if (args.count != 2) return nil;
+	return [_scene splitMotionTrack:[TiUtils doubleValue:args[0]] keep:[TiUtils boolValue:args[1]]];
+}
+
+- (NSNumber *)playMotionTrack:(NSArray *)args
+{
+	if (args.count != 4 || ![args[0] isKindOfClass:[TiGameSpriteProxy class]] ||
+		![args[2] isKindOfClass:[NSString class]]) return @NO;
+	return @([_scene playMotionTrack:((TiGameSpriteProxy *)args[0]).sprite offset:[TiUtils intValue:args[1]]
+		encoded:args[2] duration:[TiUtils intValue:args[3]]]);
+}
+
+- (void)endMotionTrack:(id)unused
+{
+	[_scene endMotionTrack];
+}
+
+- (NSNumber *)startMotionCapture:(NSArray *)args
+{
+	if (args.count != 2 || ![args[0] isKindOfClass:[TiGameSpriteProxy class]]) return @NO;
+	return @([_scene startMotionCapture:((TiGameSpriteProxy *)args[0]).sprite capacity:[TiUtils intValue:args[1]]]);
+}
+
+- (NSNumber *)playMotionCapture:(NSArray *)args
+{
+	if (args.count != 2 || ![args[0] isKindOfClass:[TiGameSpriteProxy class]]) return @NO;
+	return @([_scene playMotionCapture:((TiGameSpriteProxy *)args[0]).sprite zOffset:[TiUtils intValue:args[1]]]);
+}
+
+- (NSString *)endMotionCapture:(NSArray *)args
+{
+	return [_scene endMotionCapture:args.count && [TiUtils boolValue:args[0]]];
+}
+
 // Fill the parent by default, like the Android view's autoFill layout
 - (TiDimension)defaultAutoWidthBehavior:(id)unused
 {

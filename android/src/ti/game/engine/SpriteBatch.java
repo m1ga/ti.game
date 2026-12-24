@@ -23,6 +23,14 @@ public class SpriteBatch
 	public static final int BLEND_MULTIPLY = 2; // (DST_COLOR, ONE_MINUS_SRC_ALPHA) — darken
 	public static final int BLEND_SCREEN = 3;   // (ONE, ONE_MINUS_SRC_COLOR) — soft lighten
 
+	public static final int BLEND_LIGHT = 4;
+	public static final int BLEND_LIT = 5;
+	public static final int BLEND_LIT_COVER = 6;
+	public static final int BLEND_LIGHT_ACCENT = 7;
+	public static final int BLEND_LIT_BASE = 8;
+	public static final int BLEND_LIT_BODY = 9;
+	boolean maskPass;
+
 	private static final int MAX_QUADS = 1000;
 	private static final int FLOATS_PER_VERTEX = 8; // x, y, u, v, r, g, b, a
 	private static final int VERTICES_PER_QUAD = 6; // two triangles
@@ -34,10 +42,12 @@ public class SpriteBatch
 		+ "attribute vec4 aColor;\n"
 		+ "varying vec2 vUV;\n"
 		+ "varying vec4 vColor;\n"
+		+ "varying mediump vec2 vLocal;\n"
 		+ "void main() {\n"
 		+ "  gl_Position = uProj * vec4(aPos, 0.0, 1.0);\n"
 		+ "  vUV = aUV;\n"
-		+ "  vColor = aColor;\n"
+		+ "  vLocal = vec2(step(1.5, abs(aColor.a)), step(0.0, aColor.a));\n"
+		+ "  vColor = vec4(aColor.rgb, abs(aColor.a) - 2.0 * vLocal.x);\n"
 		+ "}\n";
 
 	private static final String FRAGMENT_SHADER =
@@ -76,6 +86,54 @@ public class SpriteBatch
 	private int quadCount = 0;
 	private int currentTexture = -1;
 	private int blendMode = BLEND_NORMAL;
+
+	// The mask holds the union of the lights' coverage in alpha. Restore
+	// untinted RGB under it, leaving the receiver's opacity unchanged.
+	private static final String LIGHT_SHADER =
+		"precision mediump float;\n"
+		+ "uniform sampler2D uTex, uMask;\n"
+		+ "uniform vec2 uInverseSize;\n"
+		+ "uniform int uLightMode;\n"
+		+ "varying vec2 vUV; varying vec4 vColor; varying mediump vec2 vLocal;\n"
+		+ "void main() {\n"
+		+ "  vec4 c = texture2D(uTex, vUV);\n"
+		+ "  if (uLightMode == 1) { gl_FragColor = c * vColor * (0.12 + 0.88 * c.a * c.a); return; }\n"
+		+ "  const float coverageScale = 2.8;\n"
+		+ "  vec4 mask = texture2D(uMask, gl_FragCoord.xy * uInverseSize);\n"
+		+ "  float a = mask.a;\n"
+		+ "  if (uLightMode >= 2) {\n"
+		+ "    float gain = 2.2 / (1.0 + 1.2 * min(1.0, coverageScale * a));\n"
+		+ "    float weight = smoothstep(0.66, 0.83, vLocal.y);\n"
+		+ "    if (uLightMode == 3) {\n"
+		+ "      float edge = smoothstep(0.12, 0.43, abs(vLocal.x - 0.5));\n"
+		+ "      float top = 1.0 - smoothstep(0.12, 0.41, vLocal.y);\n"
+		+ "      weight = mix(0.18 + 0.68 * edge + 0.35 * top * (1.0 - edge), 1.0, weight);\n"
+		+ "    }\n"
+		+ "    a = mask.r + max(0.0, a - mask.r) * gain * weight;\n"
+		+ "  }\n"
+		+ "  gl_FragColor = c * mix(vColor, vec4(vColor.a), min(1.0, coverageScale * a));\n"
+		+ "}\n";
+	private int lightProgram, lightTexture, lightProjection, lightMode, lightSize;
+
+	void setLightMask(int texture, int width, int height)
+	{
+		lightTexture = texture;
+		if (texture == 0) return;
+		if (lightProgram == 0) {
+			lightProgram = buildProgram(LIGHT_SHADER);
+			lightProjection = GLES20.glGetUniformLocation(lightProgram, "uProj");
+			lightMode = GLES20.glGetUniformLocation(lightProgram, "uLightMode");
+			lightSize = GLES20.glGetUniformLocation(lightProgram, "uInverseSize");
+			GLES20.glUseProgram(lightProgram);
+			GLES20.glUniform1i(GLES20.glGetUniformLocation(lightProgram, "uTex"), 0);
+			GLES20.glUniform1i(GLES20.glGetUniformLocation(lightProgram, "uMask"), 1);
+		}
+		GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
+		GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture);
+		GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+		GLES20.glUseProgram(lightProgram);
+		GLES20.glUniform2f(lightSize, 1f / width, 1f / height);
+	}
 
 	private int program = 0;
 	private int glowProgram = 0;
@@ -116,6 +174,7 @@ public class SpriteBatch
 	/** (Re)creates shaders; call from onSurfaceCreated. */
 	public void createGLResources()
 	{
+		lightProgram = lightTexture = 0;
 		program = buildProgram(FRAGMENT_SHADER);
 		uProj = GLES20.glGetUniformLocation(program, "uProj");
 		uTex = GLES20.glGetUniformLocation(program, "uTex");
@@ -247,11 +306,21 @@ public class SpriteBatch
 	 */
 	public void setBlendMode(int mode)
 	{
+		if (mode == BLEND_LIGHT_ACCENT && !maskPass) mode = BLEND_LIGHT;
+		if (mode == BLEND_LIT_COVER && !maskPass) mode = BLEND_LIT;
 		if (mode == blendMode) {
 			return;
 		}
 		flush();
 		switch (mode) {
+			case BLEND_LIGHT_ACCENT:
+				// Only alpha collects secondary light. RGB stores primary coverage.
+				GLES20.glBlendFuncSeparate(GLES20.GL_ZERO, GLES20.GL_ONE, GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
+				break;
+			case BLEND_LIT_COVER:
+				// Opaque roofs erase earlier light. Higher sources draw afterwards.
+				GLES20.glBlendFunc(GLES20.GL_ZERO, GLES20.GL_ONE_MINUS_SRC_ALPHA);
+				break;
 			case BLEND_ADD:
 				GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE);
 				break;
@@ -275,6 +344,12 @@ public class SpriteBatch
 	/** JS-facing name → BLEND_* constant; unknown strings = normal. */
 	public static int blendModeFromString(String value)
 	{
+		if ("lightAccent".equals(value)) return BLEND_LIGHT_ACCENT;
+		if ("litBody".equals(value)) return BLEND_LIT_BODY;
+		if ("litBase".equals(value)) return BLEND_LIT_BASE;
+		if ("light".equals(value)) return BLEND_LIGHT;
+		if ("litCover".equals(value)) return BLEND_LIT_COVER;
+		if ("lit".equals(value)) return BLEND_LIT;
 		if ("add".equals(value)) {
 			return BLEND_ADD;
 		}
@@ -291,6 +366,12 @@ public class SpriteBatch
 	public static String blendModeName(int mode)
 	{
 		switch (mode) {
+			case BLEND_LIGHT_ACCENT: return "lightAccent";
+			case BLEND_LIT_BODY: return "litBody";
+			case BLEND_LIT_BASE: return "litBase";
+			case BLEND_LIGHT: return "light";
+			case BLEND_LIT_COVER: return "litCover";
+			case BLEND_LIT: return "lit";
 			case BLEND_ADD:
 				return "add";
 			case BLEND_MULTIPLY:
@@ -700,13 +781,27 @@ public class SpriteBatch
 						 float x3, float y3, float u3, float v3,
 						 float r, float g, float b, float a)
 	{
+		// The light mask stores coverage, not color: tints, flashes and
+		// glows must not leak into its RGB channels.
+		if (maskPass) {
+			r = g = b = a;
+		}
+		// A negative vertex alpha marks the top of the artwork. The vertex
+		// shader restores opacity before interpolation. No extra buffer or
+		// per-frame uniforms, including for mirrored frames in an atlas.
+		boolean body = blendMode == BLEND_LIT_BODY;
+		float top = (body || blendMode == BLEND_LIT_BASE) && v0 < v2 ? -a : a;
+		float bottom = (body || blendMode == BLEND_LIT_BASE) && v0 > v2 ? -a : a;
+		// Pack the horizontal coordinate outside the [0,1] opacity range.
+		float rightTop = body ? (top < 0 ? top - 2 : top + 2) : top;
+		float rightBottom = body ? (bottom < 0 ? bottom - 2 : bottom + 2) : bottom;
 		int i = quadCount * VERTICES_PER_QUAD * FLOATS_PER_VERTEX;
-		i = putVertex(i, x0, y0, u0, v0, r, g, b, a);
-		i = putVertex(i, x1, y1, u1, v1, r, g, b, a);
-		i = putVertex(i, x2, y2, u2, v2, r, g, b, a);
-		i = putVertex(i, x1, y1, u1, v1, r, g, b, a);
-		i = putVertex(i, x3, y3, u3, v3, r, g, b, a);
-		putVertex(i, x2, y2, u2, v2, r, g, b, a);
+		i = putVertex(i, x0, y0, u0, v0, r, g, b, top);
+		i = putVertex(i, x1, y1, u1, v1, r, g, b, rightTop);
+		i = putVertex(i, x2, y2, u2, v2, r, g, b, bottom);
+		i = putVertex(i, x1, y1, u1, v1, r, g, b, rightTop);
+		i = putVertex(i, x3, y3, u3, v3, r, g, b, rightBottom);
+		putVertex(i, x2, y2, u2, v2, r, g, b, bottom);
 		quadCount++;
 	}
 
@@ -752,7 +847,21 @@ public class SpriteBatch
 		GLES20.glVertexAttribPointer(ATTR_COLOR, 4, GLES20.GL_FLOAT, false, stride, buffer);
 		GLES20.glEnableVertexAttribArray(ATTR_COLOR);
 
+		boolean lighting = lightTexture != 0 && activeProgram == program
+			&& (blendMode == BLEND_LIGHT || blendMode == BLEND_LIT || blendMode == BLEND_LIT_BASE || blendMode == BLEND_LIT_BODY);
+		boolean coverage = maskPass && blendMode == BLEND_LIGHT && activeProgram == program;
+		if (coverage) {
+			GLES20.glUseProgram(glowProgram);
+			uploadProjection(glowProgram);
+			GLES20.glUniform1i(uTexGlow, 0);
+		}
+		if (lighting) {
+			GLES20.glUseProgram(lightProgram);
+			GLES20.glUniformMatrix4fv(lightProjection, 1, false, screenSpace ? screenProjection : projection, 0);
+			GLES20.glUniform1i(lightMode, blendMode == BLEND_LIGHT ? 1 : blendMode == BLEND_LIT_BASE ? 2 : blendMode == BLEND_LIT_BODY ? 3 : 0);
+		}
 		GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, vertexCount);
+		if (lighting || coverage) GLES20.glUseProgram(activeProgram);
 		drawCalls++;
 		quadCount = 0;
 	}

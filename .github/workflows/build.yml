@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 env:
-  TITANIUM_SDK: 13.4.1.GA
+  TITANIUM_SDK: 14.0.1.GA
 
 jobs:
   android:

@@ -38,6 +38,196 @@ public class Scene
 	// Grid index over `tagged`, rebuilt twice per frame (see Broadphase)
 	private final Broadphase broadphase = new Broadphase();
 	private double physicsTime = 0d;
+	private volatile MotionCapture motion;
+
+	// Render-thread writes only, after physics. Seal the first pass on the
+	// exact frame on which the second starts. No per-frame bridge traffic.
+	private static final class MotionCapture
+	{
+		final Sprite source;
+		Sprite target;
+		final double[] points, comparison;
+		static final int STRIDE = 9, OBSERVED = 14;
+		int count, observed, cursor, zOffset;
+		double origin, playback;
+		boolean overflow;
+
+		MotionCapture(Sprite sprite, int capacity)
+		{
+			source = sprite;
+			points = new double[capacity * STRIDE];
+			comparison = new double[capacity * OBSERVED];
+		}
+
+		void sample(double[] output, int i, double time)
+		{
+			output[i] = time;
+			output[i + 1] = source.x;
+			output[i + 2] = source.y;
+			output[i + 3] = source.rotation;
+			output[i + 4] = source.velocityX;
+			output[i + 5] = source.velocityY;
+			output[i + 6] = source.steering;
+			output[i + 7] = source.throttle;
+			output[i + 8] = source.zIndex;
+		}
+
+		boolean step(double now)
+		{
+			if (overflow) return false;
+			if (count == 0) origin = now;
+			if (observed == 0) {
+				if (count == points.length) {
+					overflow = true;
+					return false;
+				}
+				sample(points, count, now - origin);
+				count += STRIDE;
+				if (target == null) return false;
+				playback = now;
+			}
+			if (observed == comparison.length) {
+				overflow = true;
+				target.visible = false;
+				return false;
+			}
+			double elapsed = now - playback;
+			boolean shown = elapsed <= points[count - STRIDE], reordered = false;
+			if (shown) {
+				while (cursor + STRIDE < count && points[cursor + STRIDE] <= elapsed) cursor += STRIDE;
+				int a = cursor, b = Math.min(a + STRIDE, count - STRIDE);
+				reordered = MotionTrack.applyPose(target, points, a, b, elapsed, (int) points[a + 8] + zOffset);
+			}
+			target.visible = shown;
+			sample(comparison, observed, elapsed);
+			comparison[observed + 9] = target.x;
+			comparison[observed + 10] = target.y;
+			comparison[observed + 11] = target.rotation;
+			comparison[observed + 12] = target.zIndex;
+			comparison[observed + 13] = shown ? 1 : 0;
+			observed += OBSERVED;
+			return reordered;
+		}
+
+		String trace()
+		{
+			StringBuilder out = new StringBuilder("pass,ms,x,y,degrees,vx,vy,steering,throttle,z,copyX,copyY,copyDegrees,copyZ\n");
+			for (int pass = 1; pass <= 2; pass++) {
+				double[] data = pass == 1 ? points : comparison;
+				int end = pass == 1 ? count : observed;
+				for (int i = 0; i < end; i += pass == 1 ? STRIDE : OBSERVED) {
+					out.append(pass).append(',').append(data[i] * 1000);
+					for (int k = 1; k <= 7; k++) out.append(',').append((float) data[i + k]);
+					out.append(',').append((int) data[i + 8]);
+					if (pass == 2 && data[i + 13] != 0) {
+						for (int k = 9; k <= 11; k++) out.append(',').append((float) data[i + k]);
+						out.append(',').append((int) data[i + 12]);
+					} else {
+						out.append(",,,,");
+					}
+					out.append('\n');
+				}
+			}
+			return out.toString();
+		}
+	}
+
+	private volatile MotionTrack track;
+
+	public static final int MAX_MOTION_DATA_LENGTH = MotionTrack.MAX_ENCODED_LENGTH;
+
+	private boolean canReplay(Sprite source, Sprite target)
+	{
+		return target != null && target != source && target.scene == this && !target.carMode
+			&& target.collisionGroup == null && target.attachTarget == null;
+	}
+
+	public boolean beginMotionTrack(Sprite source, int capacity)
+	{
+		synchronized (lock) {
+			if (track != null || motion != null || source == null || source.scene != this ||
+					capacity < 2 || capacity > MotionTrack.LIMIT) return false;
+			track = new MotionTrack(source, capacity);
+			return true;
+		}
+	}
+
+	public double motionTrackTime()
+	{
+		synchronized (lock) {
+			return track == null ? -1 : track.now;
+		}
+	}
+
+	public double motionCrossing(double x, double y, double dx, double dy, double radius, double since)
+	{
+		synchronized (lock) {
+			return track == null ? -1 : track.crossing(x, y, dx, dy, radius, since);
+		}
+	}
+
+	public byte[] splitMotionTrack(double time, boolean keep)
+	{
+		double[] sealed;
+		synchronized (lock) {
+			if (track == null) return null;
+			sealed = track.split(time, keep);
+		}
+		return MotionTrack.encode(sealed);
+	}
+
+	public boolean playMotionTrack(Sprite target, int offset, byte[] data, int duration)
+	{
+		double[] decoded = MotionTrack.decode(data, duration);
+		synchronized (lock) {
+			if (track == null || decoded == null || !canReplay(track.source, target)) return false;
+			track.play(target, offset, decoded);
+			return true;
+		}
+	}
+
+	public void endMotionTrack()
+	{
+		synchronized (lock) {
+			if (track != null) track.hide();
+			track = null;
+		}
+	}
+
+	public boolean startMotionCapture(Sprite source, int capacity)
+	{
+		if (source == null || source.scene != this || capacity < 2 || capacity > MotionTrack.LIMIT) return false;
+		MotionCapture take = new MotionCapture(source, capacity);
+		synchronized (lock) {
+			if (motion != null || track != null || source.scene != this) return false;
+			motion = take;
+			return true;
+		}
+	}
+
+	public boolean playMotionCapture(Sprite target, int zOffset)
+	{
+		synchronized (lock) {
+			MotionCapture take = motion;
+			if (take == null || take.target != null || take.count == 0 || take.count == take.points.length || take.overflow ||
+				!canReplay(take.source, target)) return false;
+			take.zOffset = zOffset;
+			take.target = target;
+			return true;
+		}
+	}
+
+	public String endMotionCapture(boolean exportTrace)
+	{
+		MotionCapture take;
+		synchronized (lock) {
+			take = motion;
+			if (take == null) return null;
+			motion = null;
+			if (take.target != null && take.target.scene == this) take.target.visible = false;
+		}
+		return exportTrace && !take.overflow ? take.trace() : null;
+	}
 
 	/** Renders debug overlays for every sprite (GameView.debug = { hitbox: true }). */
 	public volatile boolean debugAll = false;
@@ -538,6 +728,14 @@ public class Scene
 		if (followTarget == sprite) {
 			followTarget = null; // the camera must not chase (or retain) a sprite that left
 		}
+		// Detach before a removed sprite can be reused, even while paused.
+		if (track != null) {
+			if (track.source == sprite) endMotionTrack();
+			else if (track.target == sprite) track.hide();
+		}
+		if (motion != null && (motion.source == sprite || motion.target == sprite)) {
+			endMotionCapture(false);
+		}
 		sprite.markImpactGatesStale();
 		sprite.scene = null;
 		sprite.attachTarget = null;
@@ -561,6 +759,8 @@ public class Scene
 	public void clear()
 	{
 		synchronized (lock) {
+			endMotionCapture(false);
+			endMotionTrack();
 			for (Sprite s : sprites) {
 				s.markImpactGatesStale();
 				s.scene = null;
@@ -1344,6 +1544,28 @@ public class Scene
 		// Attachments and wrap normalization teleport sprites: index again
 		broadphase.rebuild(tagged, worldWrapWidth());
 		checkCollisions(list);
+		if (dt > 0 && track != null) {
+			synchronized (lock) {
+				MotionTrack current = track;
+				if (current != null) {
+					if (current.source.scene != this) endMotionTrack();
+					else {
+						if (current.target != null && current.target.scene != this) current.hide();
+						if (current.step(dt)) zOrderDirty = true;
+					}
+				}
+			}
+		}
+		if (dt > 0 && motion != null) {
+			synchronized (lock) {
+				MotionCapture take = motion;
+				if (take != null && (take.source.scene != this || (take.target != null && take.target.scene != this))) {
+					endMotionCapture(false);
+				} else if (take != null && take.step(physicsTime)) {
+					zOrderDirty = true;
+				}
+			}
+		}
 		updateCamera(dt);
 		updateShake(dt);
 	}

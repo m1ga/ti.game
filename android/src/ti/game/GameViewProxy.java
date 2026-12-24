@@ -1,6 +1,7 @@
 package ti.game;
 
 import android.app.Activity;
+import android.util.Base64;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -64,6 +65,66 @@ public class GameViewProxy extends TiViewProxy
 	{
 		scene.timerListener = this;
 		scene.cameraListener = this;
+	}
+
+	@Kroll.method
+	public boolean beginMotionTrack(Object source, int capacity)
+	{
+		return source instanceof SpriteProxy && scene.beginMotionTrack(((SpriteProxy) source).getSprite(), capacity);
+	}
+
+	@Kroll.method
+	public double motionTrackTime()
+	{
+		return scene.motionTrackTime();
+	}
+
+	@Kroll.method
+	public double motionCrossing(double x, double y, double dx, double dy, double radius, double since)
+	{
+		return scene.motionCrossing(x, y, dx, dy, radius, since);
+	}
+
+	@Kroll.method
+	public String splitMotionTrack(double time, boolean keep)
+	{
+		byte[] data = scene.splitMotionTrack(time, keep);
+		return data == null ? null : Base64.encodeToString(data, Base64.NO_WRAP);
+	}
+
+	@Kroll.method
+	public boolean playMotionTrack(Object target, int offset, String data, int duration)
+	{
+		if (!(target instanceof SpriteProxy) || data == null || data.length() > Scene.MAX_MOTION_DATA_LENGTH) return false;
+		try {
+			return scene.playMotionTrack(((SpriteProxy) target).getSprite(), offset, Base64.decode(data, Base64.NO_WRAP), duration);
+		} catch (IllegalArgumentException invalid) {
+			return false;
+		}
+	}
+
+	@Kroll.method
+	public void endMotionTrack()
+	{
+		scene.endMotionTrack();
+	}
+
+	@Kroll.method
+	public boolean startMotionCapture(Object source, int capacity)
+	{
+		return source instanceof SpriteProxy && scene.startMotionCapture(((SpriteProxy) source).getSprite(), capacity);
+	}
+
+	@Kroll.method
+	public boolean playMotionCapture(Object target, int zOffset)
+	{
+		return target instanceof SpriteProxy && scene.playMotionCapture(((SpriteProxy) target).getSprite(), zOffset);
+	}
+
+	@Kroll.method
+	public String endMotionCapture(boolean exportTrace)
+	{
+		return scene.endMotionCapture(exportTrace);
 	}
 
 	@Override
