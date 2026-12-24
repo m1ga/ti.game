@@ -36,6 +36,13 @@
 //   Slopes: hitboxShape 'rotatedRect' on tilted ramps — a crate and a ball riding down them
 //   Circular world: seamless world, camera, TileLayer and collisions at both edges
 
+// Motion recording
+//   To compare consecutive laps, use view.startMotionCapture(car, 12000)
+//   at the first crossing, view.playMotionCapture(visualCopy, -1) at the next,
+//   and view.endMotionCapture(true) at the finish for a diagnostic CSV.
+//   For a reusable ghost, beginMotionTrack records poses and splitMotionTrack
+//   returns a segment for playMotionTrack. See the motion reference in README.md.
+
 var demos = [
 	{ title: 'Asteroids', start: require('/asteroids') },
 	{ title: 'Basic demo', start: require('/basic') },
@@ -51,6 +58,7 @@ var demos = [
 	{ title: L('demo_hitbox'), start: require('/hitbox') },
 	{ title: L('light_title'), start: require('/lighting') },
 	{ title: 'Maze (A*)', start: require('/maze') },
+	{ title: L('motion_title'), start: require('/motion-replay') },
 	{ title: L('demo_particles'), start: require('/particles') },
 	{ title: 'Path & chain', start: require('/path') },
 	{ title: 'Platformer', start: require('/platformer') },
