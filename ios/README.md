@@ -22,7 +22,7 @@ ti build -p ios --build-only --sdk 14.0.1.GA
 
 The CLI builds the XCFramework with iOS arm64, simulator arm64/x86_64 and Catalyst arm64/x86_64. The manifest enables `mac: true`; Xcode keeps `SDKROOT=iphoneos`, `SUPPORTED_PLATFORMS="iphoneos iphonesimulator"` and `SUPPORTS_MACCATALYST=YES`. The consuming app does not need a `default.metallib`: Metal Shading Language source is embedded and compiled once during device initialization. Initialization failures log a native diagnostic and stop the view.
 
-The module targets iOS 15, matching the minimum of Titanium 13.4's TitaniumKit.
+The module targets iOS 16, matching the minimum of Titanium 14's TitaniumKit.
 The build command and `titanium.xcconfig` both select SDK `14.0.1.GA`; no
 SDK-path or deployment-target override is needed for that version. To use a
 different installed SDK, select its version in `titanium.xcconfig` or supply
@@ -43,7 +43,7 @@ From the repository root, with Xcode and XcodeGen installed:
 
 ```sh
 python3 tests/apple-renderer/run.py
-python3 tests/apple-renderer/run.py --destination 'platform=macOS,variant=Mac Catalyst' --deployment-target 15.0 --output /tmp/asteroids-metal-port/catalyst-tests
+python3 tests/apple-renderer/run.py --destination 'platform=macOS,variant=Mac Catalyst' --deployment-target 16.0 --output /tmp/asteroids-metal-port/catalyst-tests
 python3 tests/apple-renderer/run.py --baseline --output /tmp/asteroids-metal-port/opengl-reference
 python3 tests/test_rope_pause.py
 python3 tests/test_periodic_path.py

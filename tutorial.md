@@ -23,7 +23,7 @@ or build from the repository root:
 ```
 
 The current package manifests require Titanium SDK 13.4.0 or later; Apple
-builds target iOS/iPadOS 15 or later and include Mac Catalyst. Both source
+builds target iOS/iPadOS 16 or later and include Mac Catalyst. Both source
 builds use Titanium SDK 14.0.1.GA. If you select a different SDK for Apple,
 also update Xcode's SDK path as described in [the Apple build notes](ios/README.md#build).
 

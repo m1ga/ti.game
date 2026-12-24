@@ -60,8 +60,10 @@ step by step — sprite, animation, tap-to-move.
 The current module version is `1.0.0`. Android uses OpenGL ES 2.0; iPhone,
 iPad and Mac Catalyst use Metal. The Apple package includes device arm64,
 Simulator arm64/x86_64 and Catalyst arm64/x86_64 libraries. Apple builds target
-iOS/iPadOS 15 or later. Both package manifests declare Titanium SDK 13.4.0
+iOS/iPadOS 16 or later. Both package manifests declare Titanium SDK 13.4.0
 as their minimum; both modules are built with Titanium SDK `14.0.1.GA`.
+If an iOS app uses Titanium SDK 13.4, set `<min-ios-ver>16.0</min-ios-ver>` in
+the `<ios>` section of its `tiapp.xml`, because that SDK defaults to iOS 15.
 
 Prebuilt Android and Apple ZIPs are available in [GitHub releases](https://github.com/m1ga/ti.game/releases).
 The [nightly release](https://github.com/m1ga/ti.game/releases/tag/nightly)
@@ -489,7 +491,7 @@ Keyboard codes are `KeyA`…`KeyZ`, `Digit0`…`Digit9`, `ArrowUp/Down/Left/Righ
 
 `keydown` and `keyup` carry `{ code, character, modifiers: { shift, control, alt, meta } }`. The character can be empty for non-text keys; `code` identifies the physical key independently of its character. Keyboard events reach only the focused GameView. `focusInput()` requests focus on the UI thread; it does not capture a keyboard globally or open a software keyboard. Native text fields retain their focus. When the active context defines mouse bindings, canvas pointer gestures feed actions. Empty maps, keyboard-only contexts and disabled actions preserve existing sprite pointer interaction. Mouse input is accepted only when delivered to the canvas; overlaid Titanium controls keep their clicks. Held actions release on cancellation, focus loss, suspension, input-device disconnection or view shutdown. Focus loss can end an action without a physical `keyup`; applications should drive gameplay from action transitions.
 
-For pointer capture on iOS/iPadOS 13.4–16, the consuming application must opt into indirect input in `tiapp.xml` (iOS 17+ defaults this key to true):
+For pointer capture on iOS/iPadOS 16, the consuming application must opt into indirect input in `tiapp.xml` (iOS 17+ defaults this key to true):
 
 ```xml
 <ios>
@@ -504,10 +506,10 @@ For pointer capture on iOS/iPadOS 13.4–16, the consuming application must opt 
 
 See [Apple’s indirect input configuration](https://developer.apple.com/documentation/bundleresources/information-property-list/uiapplicationsupportsindirectinputevents). This application setting is required to distinguish a mouse pointer from a direct touch on older supported systems; the module does not modify the app’s global input configuration at runtime.
 
-The current Apple module targets iOS/iPadOS 15 or later and supports Mac Catalyst
+The current Apple module targets iOS/iPadOS 16 or later and supports Mac Catalyst
 with Metal. Its guarded UIKit keyboard/pointer APIs date from iOS 13.4;
 keyboard/mouse disconnect notifications release input on iOS 14 and later.
-Those API availability checks do not lower the package's iOS 15 minimum.
+Those API availability checks do not lower the package's iOS 16 minimum.
 Android retains its engine touch listener. All action resolution runs natively
 on input transitions, with no per-frame bridge traffic.
 
@@ -2022,6 +2024,6 @@ override in [ios/README.md](ios/README.md#build); the CLI's `--sdk` option alone
 does not change the Xcode setting. Both package manifests declare
 `minsdk: 13.4.0`.
 
-The Apple backend preserves the JavaScript API, premultiplied colors, filtering, native scene update and draw order. It compiles its embedded Metal shaders once per device, so consuming applications do not need a `default.metallib`. No Apple OpenGL ES backend or public backend selector is included. `ios/README.md` documents builds, native GPU tests and the iOS 15 minimum required by Titanium 13.4.
+The Apple backend preserves the JavaScript API, premultiplied colors, filtering, native scene update and draw order. It compiles its embedded Metal shaders once per device, so consuming applications do not need a `default.metallib`. No Apple OpenGL ES backend or public backend selector is included. `ios/README.md` documents builds, native GPU tests and the iOS 16 minimum required by Titanium 14.
 
 On Metal, `averagePresentMs` is CPU time spent acquiring a drawable and submitting presentation, not GPU execution time. `presentFailures` counts missing drawables and reported command errors; command submission alone does not confirm that a frame reached the display.
