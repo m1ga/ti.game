@@ -90,6 +90,9 @@ static float bottomEdge(TGSprite *s)
 @end
 
 static const int TGTrackLimit = 24000;
+// A split puts the next segment's first sample exactly on the line, where
+// rounding can make it cross again. Callers poll from their last crossing.
+static const double TGMinCrossingGap = 1.0; // ms after `since`
 
 static double TGMotionAngle(double a, double b, double t)
 {
@@ -651,7 +654,7 @@ typedef struct {
 			double u = a.x + ((double)b.x - a.x) * t - x;
 			double v = a.y + ((double)b.y - a.y) * t - y;
 			double time = a.time + (b.time - a.time) * t;
-			if (radius > 0 && u*u + v*v <= radius*radius && time >= since) return time;
+			if (radius > 0 && u*u + v*v <= radius*radius && time - since > TGMinCrossingGap) return time;
 		}
 		return -1;
 	}

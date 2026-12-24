@@ -26,6 +26,7 @@ public class TrackCheck {
   double cut=m.crossing(0,0,1,0,5,0);
   assert cut==31.25 && m.crossing(0,0,-1,0,5,0)<0;
   assert m.crossing(0,6,1,0,5,0)<0 && m.crossing(0,0,1,0,5,40)<0;
+  assert m.crossing(0,0,1,0,5,cut)<0 : "crossing repeated without a split";
   m.split(cut,false);
   s.x=10; m.step(.0625f);
   byte[] data=MotionTrack.encode(m.split(187.5,true));
@@ -44,6 +45,18 @@ public class TrackCheck {
   m.step(.0625f); m.step(.0625f);
   assert g.x==10 && g.visible;
   m.step(.015625f); assert !g.visible;
+  // The next segment starts on the line. Polling from the cut must not find it again.
+  for(int k=0;k<36;k++) {
+   double dx=Math.cos(k*.17), dy=Math.sin(k*.17);
+   s.x=(float)(700.3-3*dx); s.y=(float)(411.7-3*dy);
+   MotionTrack lap=new MotionTrack(s,10);
+   s.x=(float)(700.3+4*dx); s.y=(float)(411.7+4*dy); lap.step(.0625f);
+   double t=lap.crossing(700.3,411.7,dx,dy,5,0);
+   assert t>0;
+   lap.split(t,false);
+   assert lap.crossing(700.3,411.7,dx,dy,5,t)<0 : "crossing repeated after a split, direction "+k;
+  }
+  s.y=0;
   MotionTrack small=new MotionTrack(s,3);
   for(int i=0;i<10;i++) small.step(.0625f);
   assert small.split(625,true)==null;
@@ -114,6 +127,7 @@ int main() { @autoreleasepool {
  double cut=[scene motionCrossing:0 y:0 dx:1 dy:0 radius:5 since:0];
  assert(cut==31.25 && [scene motionCrossing:0 y:0 dx:-1 dy:0 radius:5 since:0]<0);
  assert([scene motionCrossing:0 y:6 dx:1 dy:0 radius:5 since:0]<0);
+ assert([scene motionCrossing:0 y:0 dx:1 dy:0 radius:5 since:cut]<0);
  [scene splitMotionTrack:cut keep:NO];
  s.x=10; [track step:.0625f];
  NSString *archive=[scene splitMotionTrack:187.5 keep:YES];
@@ -128,6 +142,19 @@ int main() { @autoreleasepool {
  [track step:.015625f]; assert(!g.visible);
  [scene endMotionTrack];
  assert(!scene.motionTrack);
+ // The next segment starts on the line. Polling from the cut must not find it again.
+ for (int k=0; k<36; k++) {
+  double dx=cos(k*.17), dy=sin(k*.17);
+  s.x=700.3-3*dx; s.y=411.7-3*dy;
+  assert([scene beginMotionTrack:s capacity:10]);
+  s.x=700.3+4*dx; s.y=411.7+4*dy; [scene.motionTrack step:.0625f];
+  double t=[scene motionCrossing:700.3 y:411.7 dx:dx dy:dy radius:5 since:0];
+  assert(t>0);
+  [scene splitMotionTrack:t keep:NO];
+  assert([scene motionCrossing:700.3 y:411.7 dx:dx dy:dy radius:5 since:t]<0);
+  [scene endMotionTrack];
+ }
+ s.y=0;
  assert([scene startMotionCapture:s capacity:2]);
  assert(![scene beginMotionTrack:s capacity:10]);
  [scene.motion step:0]; [scene.motion step:.01];
