@@ -102,6 +102,7 @@ static const NSTimeInterval TGImpactTimeEpsilon = 1e-9;
 		_maxSpeed = 500.0f;
 		_mass = 1.0f;
 		_turnRate = 200.0f;
+		_maxSteeringAngle = 30.0f;
 		_grip = 4.0f;
 		_drag = 0.6f;
 		_idleRotation = 3.0f;
@@ -311,6 +312,8 @@ static const NSTimeInterval TGImpactTimeEpsilon = 1e-9;
 	float startVelocityY = self.velocityY;
 	if (self.carMode) {
 		[self updateCar:dt];
+	} else if (_contactYaw != 0.0f) {
+		_contactYaw = 0.0f;
 	}
 	float angularVelocity = self.angularVelocity;
 	if (angularVelocity != 0.0f) {
@@ -475,6 +478,15 @@ static const NSTimeInterval TGImpactTimeEpsilon = 1e-9;
 	}
 }
 
+static double TGCorneringTraction(double load)
+{
+	// Smooth the transition from full grip to the acceleration cap over 80–120% load.
+	const double transition = 0.2;
+	if (load <= 1.0 - transition) return 1.0;
+	double margin = fmax(0.0, 1.0 + transition - load);
+	return (1.0 - margin * margin / (4.0 * transition)) / load;
+}
+
 /**
  * Arcade top-down car model — see the Android twin for the full physics
  * commentary. Finite lateral grip is what makes the car drift.
@@ -484,35 +496,131 @@ static const NSTimeInterval TGImpactTimeEpsilon = 1e-9;
 	float rad = self.rotation * (float)M_PI / 180.0f;
 	float fwdX = sinf(rad);
 	float fwdY = -cosf(rad);
-	float rightX = cosf(rad);
-	float rightY = sinf(rad);
+	float rightX = -fwdY;
+	float rightY = fwdX;
 
 	float velocityX = self.velocityX;
 	float velocityY = self.velocityY;
 	float vForward = velocityX * fwdX + velocityY * fwdY;
 	float vLateral = velocityX * rightX + velocityY * rightY;
+	float oldForward = vForward;
+	float oldLateral = vLateral;
 
 	float maxSpeed = self.maxSpeed;
-	float steerFactor = MAX(-1.0f, MIN(1.0f, vForward / (maxSpeed * 0.25f)));
-	self.rotation += self.steering * self.turnRate * steerFactor * dt;
+	float base = self.wheelbase;
+	float limit = base > 0.0f ? self.maxLateralAcceleration : 0.0f;
+	if (base == 0.0f) {
+		float steerFactor = MAX(-1.0f, MIN(1.0f, vForward / (maxSpeed * 0.25f)));
+		self.rotation += self.steering * self.turnRate * steerFactor * dt;
+	}
 
 	float motor = self.throttle * self.enginePower;
+	float resistance = self.drag, lateral = self.grip;
+	NSArray<NSNumber *> *wheels = self.wheelContacts;
+	if (wheels != nil && base > 0.0f) {
+		// FL, FR, RL, RR. Sum equal quarter loads and moments about the center.
+		// Lever arms in wheelbase units. Assume a track width of 70% of the wheelbase.
+		const float halfTrack = 0.35f, halfWheelbase = 0.5f;
+		const float maxYawRate = 5.0f, yawDamping = 1.1f; // rad/s and 1/s
+		float drive = 0, rolling = 0, adhesion = 0, torque = 0;
+		int pedal = motor * vForward < 0 ? 1 : 0;
+		for (int k = 0; k < 16; k += 4) {
+			float power = motor * wheels[k + pedal].floatValue;
+			float friction = wheels[k + 2].floatValue;
+			float loss = wheels[k + 3].floatValue;
+			float side = (k & 4) == 0 ? -1.0f : 1.0f;
+			float axle = k < 8 ? 1.0f : -1.0f;
+			drive += power;
+			rolling += loss;
+			adhesion += friction;
+			torque -= side * halfTrack * (power - loss * vForward)
+				+ axle * halfWheelbase * friction * lateral * vLateral;
+		}
+		motor = drive * 0.25f;
+		resistance = rolling * 0.25f;
+		float meanGrip = adhesion * 0.25f;
+		lateral *= meanGrip;
+		// Keep a small steering budget on ice. A zero limit disables the cap.
+		limit *= MAX(0.05f, meanGrip);
+		self.contactYaw = MAX(-maxYawRate, MIN(maxYawRate,
+			(self.contactYaw + torque * dt / base) / (1.0f + (yawDamping + lateral) * dt)));
+		if (fabsf(vForward) + fabsf(vLateral) < 0.1f) self.contactYaw = 0;
+	} else {
+		self.contactYaw = 0;
+	}
 	vForward += motor * dt;
-	vForward -= vForward * MIN(1.0f, self.drag * dt);
-	vLateral -= vLateral * MIN(1.0f, self.grip * dt);
+	vForward -= vForward * MIN(1.0f, resistance * dt);
+	vLateral -= vLateral * MIN(1.0f, lateral * dt);
 
-	if (vForward > maxSpeed) {
+	// With slip, cap the entire velocity once, preserving its direction.
+	if (vForward > maxSpeed && limit == 0.0f) {
 		vForward = maxSpeed;
 	} else if (vForward < -maxSpeed * 0.4f) {
 		vForward = -maxSpeed * 0.4f;
+	}
+
+	// Bicycle model: the signed distance traveled this step determines
+	// the heading change. A fixed steering angle gives a fixed radius.
+	if (base > 0.0f) {
+		float input = MAX(-1.0f, MIN(1.0f, self.steering));
+		double angle = input * self.maxSteeringAngle * M_PI / 180.0;
+		if (limit > 0.0f) {
+			double speed = hypot(vForward, vLateral);
+			if (speed > maxSpeed && maxSpeed >= 0.0f) {
+				vForward *= maxSpeed / speed;
+				vLateral *= maxSpeed / speed;
+				speed = maxSpeed;
+			}
+			double yaw = vForward * tan(angle) / base;
+			double load = fabs(yaw) * speed / limit;
+			double traction = TGCorneringTraction(load);
+			if (traction < 1.0 || oldLateral != 0.0f) {
+				yaw *= traction;
+
+				// The tires transmit only part of the body's turn to the
+				// velocity. Grip recovery shares the same acceleration budget.
+				double recovery = oldLateral != 0.0f && oldForward * vForward > 0.0f
+					? atan2(oldForward * vLateral - oldLateral * vForward,
+							oldForward * vForward + oldLateral * vLateral) : 0.0;
+				double bound = speed > 0.0 ? limit * dt / speed : 0.0;
+				double turn = yaw * dt;
+				// The unmet fraction adds slip, but at least half the turn
+				// reaches the velocity so countersteering remains effective.
+				double transmitted = turn / (1.0 + (1.0 - traction));
+				double motion = fmax(-bound, fmin(bound, recovery + transmitted));
+				double slip = turn + recovery - motion;
+				double c = cos(slip), s = sin(slip);
+				float forward = vForward;
+				vForward = (float)(forward * c + vLateral * s);
+				vLateral = (float)(vLateral * c - forward * s);
+			}
+			self.rotation += (float)(yaw * dt * 180.0 / M_PI);
+		} else {
+			self.rotation += (float)(vForward * dt * tan(angle) / base * 180.0 / M_PI);
+		}
+	}
+
+	if (self.contactYaw != 0) {
+		float twist = self.contactYaw * dt;
+		self.rotation += (float)(twist * 180.0 / M_PI);
+		// Body rotation must not instantly rotate the momentum.
+		float c = (float) cosf(twist), s = (float) sinf(twist);
+		float forward = vForward;
+		vForward = forward * c + vLateral * s;
+		vLateral = vLateral * c - forward * s;
+	}
+
+	NSArray<NSNumber *> *speeds = self.gearSpeeds;
+	if (speeds) {
+		[self updateGears:vForward speeds:speeds];
 	}
 
 	// Recompose along the (updated) heading
 	rad = self.rotation * (float)M_PI / 180.0f;
 	fwdX = sinf(rad);
 	fwdY = -cosf(rad);
-	rightX = cosf(rad);
-	rightY = sinf(rad);
+	rightX = -fwdY;
+	rightY = fwdX;
 	_driveX += fwdX * motor;
 	_driveY += fwdY * motor;
 	_driveTolerance += fabsf(motor);
@@ -525,6 +633,30 @@ static const NSTimeInterval TGImpactTimeEpsilon = 1e-9;
 		[self emitSkidMarksFwdX:fwdX fwdY:fwdY rightX:rightX rightY:rightY
 					   vLateral:vLateral threshold:threshold];
 	}
+}
+
+/** Simulated tachometer. Use the car's forward speed, excluding sideways drift. */
+- (void)updateGears:(float)speed speeds:(NSArray<NSNumber *> *)speeds
+{
+	NSInteger next = 0;
+	float revs = 0.0f;
+	if (speed >= 1.0f) {
+		NSInteger count = (NSInteger)speeds.count;
+		next = MAX(1, MIN(self.gear, count));
+		while (next < count && speed >= speeds[next - 1].floatValue) {
+			next++;
+		}
+		// Leave a gap between shifts so a small speed change can't flip gears.
+		while (next > 1 && speed < 0.8f * speeds[next - 2].floatValue) {
+			next--;
+		}
+		revs = speed / speeds[next - 1].floatValue;
+	} else if (speed <= -1.0f) {
+		next = -1;
+		revs = -speed / (0.4f * speeds.lastObject.floatValue);
+	}
+	self.gear = next;
+	self.engineRpm = (int)roundf(900.0f + (7500.0f - 900.0f) * MIN(1.0f, revs));
 }
 
 /** Appends one trail segment per rear tire while drifting. Render thread. */

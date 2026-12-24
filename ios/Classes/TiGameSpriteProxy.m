@@ -5,6 +5,7 @@
 #import "TGTween.h"
 #import "TiGameSpriteSheetProxy.h"
 #import "TGValues.h"
+#import <math.h>
 
 @implementation TiGameSpriteProxy {
 	TiGameSpriteSheetProxy *_sheetProxy;
@@ -584,11 +585,70 @@ static NSSet<NSString *> *toGroupSet(id value)
 - (void)setCarMode:(id)value
 {
 	self.sprite.carMode = [TiUtils boolValue:value def:NO];
+	if (!self.sprite.carMode) {
+		self.sprite.gear = 0;
+		self.sprite.engineRpm = self.sprite.gearSpeeds ? 900 : 0;
+	}
 }
 
 - (NSNumber *)carMode
 {
 	return @(self.sprite.carMode);
+}
+
+- (void)setWheelContacts:(id)value
+{
+	if (![value isKindOfClass:[NSArray class]]) return;
+	NSArray *values = value;
+	if (values.count != 16 && values.count != 0) return;
+	for (id item in values) {
+		if (![item isKindOfClass:[NSNumber class]] || CFGetTypeID((__bridge CFTypeRef)item) == CFBooleanGetTypeID()) return;
+		float f = [item floatValue];
+		if (!isfinite(f) || f < 0 || f > 10) return;
+	}
+	self.sprite.wheelContacts = values.count ? values : nil;
+}
+
+- (NSArray *)wheelContacts
+{
+	return self.sprite.wheelContacts ?: @[];
+}
+
+- (void)setGearSpeeds:(id)value
+{
+	if (![value isKindOfClass:[NSArray class]]) {
+		return;
+	}
+	NSArray *speeds = value;
+	float previous = 0.0f;
+	for (id item in speeds) {
+		if (![item isKindOfClass:[NSNumber class]] || CFGetTypeID((__bridge CFTypeRef)item) == CFBooleanGetTypeID()) {
+			return;
+		}
+		float speed = [item floatValue];
+		if (!isfinite(speed) || speed <= previous) {
+			return;
+		}
+		previous = speed;
+	}
+	self.sprite.gearSpeeds = speeds.count ? speeds : nil;
+	self.sprite.gear = 0;
+	self.sprite.engineRpm = speeds.count ? 900 : 0;
+}
+
+- (NSArray *)gearSpeeds
+{
+	return self.sprite.gearSpeeds ?: @[];
+}
+
+- (NSNumber *)gear
+{
+	return @(self.sprite.carMode && self.sprite.gearSpeeds ? self.sprite.gear : 0);
+}
+
+- (NSNumber *)engineRpm
+{
+	return @(self.sprite.carMode && self.sprite.gearSpeeds ? self.sprite.engineRpm : 0);
 }
 
 - (void)setThrottle:(id)value
@@ -639,6 +699,51 @@ static NSSet<NSString *> *toGroupSet(id value)
 - (NSNumber *)turnRate
 {
 	return @(self.sprite.turnRate);
+}
+
+- (void)setWheelbase:(id)value
+{
+	if ([value isKindOfClass:[NSNumber class]] && CFGetTypeID((__bridge CFTypeRef)value) != CFBooleanGetTypeID()) {
+		float base = [value floatValue];
+		if (isfinite(base) && base >= 0.0f) {
+			self.sprite.wheelbase = base;
+		}
+	}
+}
+
+- (NSNumber *)wheelbase
+{
+	return @(self.sprite.wheelbase);
+}
+
+- (void)setMaxSteeringAngle:(id)value
+{
+	if ([value isKindOfClass:[NSNumber class]] && CFGetTypeID((__bridge CFTypeRef)value) != CFBooleanGetTypeID()) {
+		float angle = [value floatValue];
+		if (angle >= 0.0f && angle < 90.0f) {
+			self.sprite.maxSteeringAngle = angle;
+		}
+	}
+}
+
+- (NSNumber *)maxSteeringAngle
+{
+	return @(self.sprite.maxSteeringAngle);
+}
+
+- (void)setMaxLateralAcceleration:(id)value
+{
+	if ([value isKindOfClass:[NSNumber class]] && CFGetTypeID((__bridge CFTypeRef)value) != CFBooleanGetTypeID()) {
+		float limit = [value floatValue];
+		if (isfinite(limit) && limit >= 0.0f) {
+			self.sprite.maxLateralAcceleration = limit;
+		}
+	}
+}
+
+- (NSNumber *)maxLateralAcceleration
+{
+	return @(self.sprite.maxLateralAcceleration);
 }
 
 - (void)setGrip:(id)value

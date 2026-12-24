@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<resources>
+	<string name="demo_camera">Camera</string>
+	<string name="demo_hitbox">Hitbox</string>
+	<string name="demo_particles">Particles</string>
+	<string name="demo_racing">Racing</string>
+	<string name="ra_title">Racing (Advanced)</string>
+	<string name="ra_close_view">Closer</string>
+	<string name="ra_soft">Soft</string>
+	<string name="ra_medium">Medium</string>
+	<string name="ra_direct">Direct</string>
+	<string name="ra_short">Short</string>
+	<string name="ra_suspension">Toggle suspension damage</string>
+	<string name="ra_full_track">Full track</string>
+	<string name="ra_zoom_in">Zoom in</string>
+	<string name="ra_speed_limit">Max %d%%</string>
+	<string name="ra_wheel">Wheel</string>
+	<string name="ra_arrows">Arrows</string>
+	<string name="ra_pedal">Pedal</string>
+	<string name="ra_buttons">Buttons</string>
+	<string name="ra_gas">GAS</string>
+	<string name="ra_brake">BRK</string>
+	<string name="ra_turbo">Turbo</string>
+	<string name="ra_reset">Reset</string>
+	<string name="ra_lap">Lap %1$d   •   %2$d/%3$d</string>
+	<string name="ra_missed_gate">Return to the cyan checkpoint</string>
+	<string name="ra_asphalt">Asphalt</string>
+	<string name="ra_gravel">Gravel</string>
+	<string name="ra_grass">Grass</string>
+	<string name="ra_drift">Drift</string>
+	<string name="ra_speed">%d px/s</string>
+	<string name="ra_gear">G%1$d   %2$d RPM</string>
+	<string name="ra_percent">%d%%</string>
+	<string name="ra_charge">Turbo %d%%</string>
+	<string name="ra_steer">%d°</string>
+	<string name="ra_left">Turn left</string>
+	<string name="ra_right">Turn right</string>
+	<string name="demo_text">Text</string>
+</resources>
