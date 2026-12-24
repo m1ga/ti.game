@@ -2043,9 +2043,16 @@ public class Scene
 		if (!fireA && !fireB) {
 			return;
 		}
-		a.hitCenter(centerA);
-		impactPoint[0] = centerA[0] - normalX * a.hitRadius();
-		impactPoint[1] = centerA[1] - normalY * a.hitRadius();
+		if (a.circleHitbox || b.circleHitbox) {
+			Sprite circle = a.circleHitbox ? a : b;
+			circle.hitCenter(centerA);
+			// The normal points from b to a.
+			float offset = circle == a ? -circle.hitRadius() : circle.hitRadius();
+			impactPoint[0] = centerA[0] + normalX * offset;
+			impactPoint[1] = centerA[1] + normalY * offset;
+		} else {
+			supportPoint(a, -normalX, -normalY, impactPoint);
+		}
 		fireSolidImpact(a, b, normalX, normalY, speed, restitution, fireA);
 		fireSolidImpact(b, a, -normalX, -normalY, speed, restitution, fireB);
 	}

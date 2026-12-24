@@ -18,6 +18,21 @@ cases = """
   b.y = 48;
   STEP
   assert(CLOSE(b.y-a.y,52) && CLOSE(a.velocityY,0) && CLOSE(b.velocityY,100));
+  assert(CLOSE(a.contactY,a.y+26) && CLOSE(b.contactY,a.contactY));
+  // A box face is 26 px from its center, but the circle radius is only 15.5.
+  b.obbHitbox = NO; b.circleHitbox = YES;
+  a.y = 0; b.y = 40;
+  a.velocityY = 100; b.velocityY = 0;
+  STEP
+  assert(CLOSE(a.contactY,b.y-15.5f) && CLOSE(b.contactY,a.y+26));
+  a.obbHitbox = NO; a.circleHitbox = YES;
+  b.obbHitbox = YES; b.circleHitbox = NO;
+  a.y = 40; b.y = 0;
+  a.velocityY = 0; b.velocityY = 100;
+  STEP
+  assert(CLOSE(a.contactY,a.y-15.5f) && CLOSE(b.contactY,b.y+26));
+  a.obbHitbox = YES; a.circleHitbox = NO;
+  a.velocityY = 0;
   a.x = a.y = b.y = 0;
   b.x = 30;
   a.velocityX = 30;
@@ -105,6 +120,10 @@ import java.util.*;
 class Push {
  static class Sprite {
   static final int SOLID_PUSH=2;
+  boolean solidImpactListening=true;
+  float frameAccelX,frameAccelY,contactY;
+  boolean shouldEmitSolidImpact(Sprite other,float speed,float time,Push scene){return speed>0;}
+  void computeAABB(float[] p){throw new AssertionError();}
   int taggedIndex,solidMode;
   boolean visible,obbHitbox,circleHitbox;
   String collisionGroup="car";
@@ -123,7 +142,11 @@ class Push {
  float periodicOffsetX(Sprite a,Sprite b){return 0;}
  void shiftedHitCenter(Sprite b,float off,float[] p){b.hitCenter(p);}
  void shiftedHitBox(Sprite b,float off,float[] p){b.hitBox(p);}
- void dispatchBilateralSolidImpact(Sprite a,Sprite b,float x,float y,float e){}
+ float physicsTime;
+ float[] impactPoint=new float[2],impactBox=new float[5],impactAabb=new float[4];
+ void fireSolidImpact(Sprite a,Sprite b,float x,float y,float speed,float e,boolean fire){
+  if(fire) a.contactY=impactPoint[1];
+ }
  static boolean CLOSE(float a,float b){return Math.abs(a-b)<.001;}
  METHODS
  public static void main(String[] args){
@@ -142,11 +165,15 @@ objc = """
 #define TGSolidPush 2
 #define CLOSE(a,b) (fabsf((a)-(b))<.001f)
 @interface TGSprite : NSObject
+@property float frameAccelX,frameAccelY,contactY;
 @property int taggedIndex,solidMode;
 @property BOOL visible,obbHitbox,circleHitbox;
 @property float x,y,velocityX,velocityY,mass,restitution,angle;
 @end
 @implementation TGSprite
+- (BOOL)solidImpactListening{return YES;}
+- (BOOL)shouldEmitSolidImpactWith:(TGSprite *)b speed:(float)s physicsTime:(float)t scene:(id)scene{return s>0;}
+- (void)computeAABB:(float *)p{assert(0);}
 - (NSSet *)solidWith{return [NSSet setWithObject:@"car"];}
 - (NSString *)collisionGroup{return @"car";}
 - (void)hitCenter:(float *)p{p[0]=_x;p[1]=_y;}
@@ -155,6 +182,7 @@ objc = """
 @end
 @interface Push : NSObject {
  float _centerA[2],_centerB[2],_boxA[5],_boxB[5],_contact[3],_satAxes[8];
+ float _physicsTime,_impactPoint[2],_impactBox[5],_impactAabb[4];
  __weak Push *_broadphase;
 }
 @property (strong) NSArray *tagged;
@@ -164,7 +192,10 @@ objc = """
 - (float)periodicOffsetFrom:(TGSprite *)a to:(TGSprite *)b{return 0;}
 - (void)shiftedHitCenter:(TGSprite *)b offsetX:(float)x out:(float *)p{[b hitCenter:p];}
 - (void)shiftedHitBox:(TGSprite *)b offsetX:(float)x out:(float *)p{[b hitBox:p];}
-- (void)dispatchBilateralSolidImpactFor:(TGSprite *)a with:(TGSprite *)b normalX:(float)x normalY:(float)y restitution:(float)e{}
+- (void)fireSolidImpactFor:(TGSprite *)a other:(TGSprite *)b normalX:(float)x normalY:(float)y
+ speed:(float)s restitution:(float)e enabled:(BOOL)fire {
+ if(fire) a.contactY=_impactPoint[1];
+}
 METHODS
 - (void)run {
  _broadphase=self;
@@ -181,6 +212,7 @@ def run():
         root = Path(tmp)
         methods = '\n'.join(method('android/src/ti/game/engine/Scene.java', sig) for sig in (
             'private boolean circleVsObb(', 'private boolean obbVsObb(', 'private boolean boxContact(', 'private boolean orientedContact(',
+            'private void supportPoint(', 'private void dispatchBilateralSolidImpact(',
             'private boolean bilateralPair(', 'private void resolveBilateralPairs('))
         checks = cases.replace('STEP','scene.resolveBilateralPairs(scene.tagged);').replace('YES','true').replace('NO','false')
         (root/'Push.java').write_text(java.replace('METHODS',methods).replace('CASES',checks))
@@ -191,6 +223,7 @@ def run():
             return
         methods = '\n'.join(method('ios/Classes/TGScene.m', sig) for sig in (
             '- (BOOL)circleAtX:', '- (BOOL)obb:', '- (BOOL)boxContact:', '- (BOOL)orientedContact:',
+            '- (void)supportPointFor:', '- (void)dispatchBilateralSolidImpactFor:',
             '- (BOOL)isBilateralPair:', '- (void)resolveBilateralPairs:'))
         checks = cases.replace('STEP','[self resolveBilateralPairs:_tagged];')
         (root/'Push.m').write_text(objc.replace('METHODS',methods).replace('CASES',checks))

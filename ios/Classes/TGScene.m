@@ -2384,9 +2384,16 @@ static BOOL TGRectTouchesObb(float minX, float minY, float maxX, float maxY, con
 	if (!fireA && !fireB) {
 		return;
 	}
-	[a hitCenter:_centerA];
-	_impactPoint[0] = _centerA[0] - normalX * [a hitRadius];
-	_impactPoint[1] = _centerA[1] - normalY * [a hitRadius];
+	if (a.circleHitbox || b.circleHitbox) {
+		TGSprite *circle = a.circleHitbox ? a : b;
+		[circle hitCenter:_centerA];
+		// The normal points from b to a.
+		float offset = circle == a ? -[circle hitRadius] : [circle hitRadius];
+		_impactPoint[0] = _centerA[0] + normalX * offset;
+		_impactPoint[1] = _centerA[1] + normalY * offset;
+	} else {
+		[self supportPointFor:a directionX:-normalX directionY:-normalY out:_impactPoint];
+	}
 	[self fireSolidImpactFor:a other:b normalX:normalX normalY:normalY
 		 speed:speed restitution:restitution enabled:fireA];
 	[self fireSolidImpactFor:b other:a normalX:-normalX normalY:-normalY

@@ -890,6 +890,10 @@ rectangle, both now respond to the impact. To keep a wall fixed, use
 `solidMode: 'block'` on the wall and list its group on the ball only.
 The impulse acts along the contact normal and leaves tangential velocity
 unchanged. It adds no angular impulse or new sweep algorithm.
+As with two circles, a reciprocal push between two rotated rectangles or
+between a rotated rectangle and a circle does not set `onGround`,
+`onWallLeft` or `onWallRight` for that contact or fire `land` or `wallhit`.
+Use `solidimpact` to detect the impact.
 See `example/push-boxes.js` and run
 `python3 tests/test_push_boxes.py` for the native cases.
 
