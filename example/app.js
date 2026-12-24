@@ -5,7 +5,10 @@
 //   Platformer: run & jump onto platforms with on-screen controls or a Bluetooth gamepad
 //   Plinko: circular pegs, impact sounds, and random one/ten-chip controls
 //   Volley: Blobby Volley style — you vs. a simple computer player
-//   Racing: pixel top-down racer with pixel snapping, drifting, checkpoints and laps
+//   For split traction in Racing, assign car.wheelContacts after creation:
+//   [1,1,1,0.52, 0.6,0.5,0.65,1, 1,1,1,0.52, 0.6,0.5,0.65,1] (right wheels on dirt).
+//   Racing: pixel top-down racer with wheelbase steering, a lateral acceleration limit, pixel snapping, drifting, gears, RPM, checkpoints and laps
+//   Racing (Advanced): wheel profiles, per-tire surfaces, suspension damage, tire smoke and turbo
 //   Cards: select three cards from your hand and play them to the middle
 //   Asteroids: turn/thrust/shoot — Newtonian flight with screen wrapping
 //   Zelda: top-down tile level — solid house/water, depth-sorted trees

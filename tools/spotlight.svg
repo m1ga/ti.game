@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256">
+  <defs>
+    <radialGradient id="spot">
+      <stop stop-color="white"/>
+      <stop offset=".11" stop-color="white" stop-opacity=".52"/>
+      <stop offset=".43" stop-color="white" stop-opacity=".23"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <circle cx="128" cy="128" r="128" fill="url(#spot)"/>
+</svg>

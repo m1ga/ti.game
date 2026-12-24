@@ -50,7 +50,7 @@ Android/iOS contract and calls out the few platform differences.
   for camera-proof HUDs
 - Sprite attachment (`attachTo`) — pin any sprite to another with an
   offset, tracked natively every frame (name tags, health bars, turrets)
-- 35 example demos in `example/`, each focused on a runnable feature set
+- 37 example demos in `example/`, each focused on a runnable feature set
 
 New to the module? `tutorial.md` walks through your first scene
 step by step — sprite, animation, tap-to-move.
@@ -132,6 +132,74 @@ that moves a sprite, look for the native feature that does it instead
 (velocity, tween, thrust, carMode, ...). Coarse timers for *decisions*
 (an AI choosing where to go, autofire) are fine — see the volley and
 asteroids demos.
+
+### Try a motion recording
+
+Open **Motion replay** and drag the ship. Release it to watch a cyan
+ghost retrace your flight. Cross the middle of the view from left to
+right to see the latest crossing time. Tap **Replay** to watch the last
+saved flight again, or drag to interrupt playback and record a new one.
+A tap alone leaves the recording intact.
+
+The demo keeps the last flight in memory until resize or close. To replay
+it in another session, store the returned string and duration together.
+
+```js
+// Add both sprites first. Make source draggable and disable input on ghost.
+let recording = false;
+let timer;
+source.addEventListener('dragstart', () => {
+    if (timer != null) view.cancelTimer(timer);
+    view.endMotionTrack();
+    recording = view.beginMotionTrack(source, 4096);
+});
+source.addEventListener('dragend', () => {
+    if (!recording) return;
+    recording = false;
+    const time = view.motionTrackTime();
+    const data = time > 0 && view.splitMotionTrack(time, true);
+    if (data && view.playMotionTrack(ghost, -1, data, Math.round(time))) {
+        timer = view.after(Math.ceil(time), () => view.endMotionTrack());
+    } else {
+        view.endMotionTrack();
+    }
+});
+```
+
+For a one-off comparison, tap **Compare** and drag the ship in a loop.
+Release near the starting point. Take as long as you need to get ready.
+The ghost starts when you drag the ship again. Resting a finger on the
+ship won't start playback. The wait between passes doesn't count.
+
+The smaller the average gap in pixels, the closer you matched the first
+pass. The demo uses the second pass's CSV rows where the ghost is visible
+and shows the total row count. It keeps the previous **Replay** flight
+and writes nothing to disk. Tap **Cancel** to leave comparison mode.
+
+```js
+// Use these calls instead of the track handlers during a comparison.
+function beginReference() { // first dragstart
+    return view.startMotionCapture(source, 4096);
+}
+function waitForSecondDrag() { // first dragend
+    view.timeScale = 0; // Stop sampling while touch stays active.
+}
+function followReference() { // second dragstart
+    const started = view.playMotionCapture(ghost, -1);
+    view.timeScale = 1;
+    if (!started) return view.endMotionCapture(false);
+    view.after(100, function checkPlayback() {
+        if (ghost.visible) return view.after(100, checkPlayback);
+        const csv = view.endMotionCapture(true);
+        if (csv) Ti.API.info(csv.length);
+    });
+}
+```
+
+Restore `timeScale` when canceling a pending comparison. See
+`example/motion-replay.js` for cancellation on resize, restart and close.
+The two APIs share a scene clock and cannot record simultaneously.
+The method reference under **Building blocks** covers limits and return values.
 
 ### Coordinates
 
@@ -302,13 +370,62 @@ when appropriate; no special cleanup is required for the `GameView` renderer.
   `play('attack', { then: 'idle' })` chains natively — each queued name
   (a string or an array) plays as the previous non-looping animation
   finishes, no `animationcomplete` juggling in JS.
+- **Motion tracks** record a sprite after physics and replay a saved segment
+  on a separate visual sprite. Use this for a ghost or a timed path with
+  variable speed. Use `followPath` for a predefined path at constant speed.
+  Choose either a track or a comparison per scene. Both stop advancing when
+  the simulation pauses. Add both sprites to the scene first. Give the copy
+  no collisions, attachments, input or independent motion.
+  - `view.beginMotionTrack(source, capacity)` returns true on success.
+    The buffer holds 2 to 24,000 samples, including the initial pose.
+    `view.motionTrackTime()` returns elapsed simulation milliseconds since
+    recording began, or -1 without a track.
+  - `view.motionCrossing(x, y, dx, dy, radius, since)` returns the latest
+    forward crossing time in milliseconds, or -1. It must be more than 1 ms
+    after `since`. Pass the last crossing to wait for the next one.
+    The line passes through (x, y), perpendicular to the direction (dx, dy).
+    Only crossings within `radius` world pixels of the center count.
+  - `view.splitMotionTrack(time, keep)` interpolates the boundary and starts
+    the next segment there, preserving samples past the cut. With `keep`
+    set, it returns a Base64 string (TGM2) for the app to store. A discarded
+    or overflowed segment returns null. An invalid time leaves the track
+    alone and returns null. A valid split hides the previous copy.
+  - `view.playMotionTrack(copy, zOffset, data, duration)` replays the data
+    relative to the last split. Pass the rounded segment duration in ms.
+    Invalid data or a duration mismatch over 1 ms returns false. A successful
+    call returns true. The copy follows the recorded position, shortest
+    rotation and layer plus `zOffset`. Playback ends by hiding the copy.
+  - `view.endMotionTrack()` hides the copy and frees the recording.
+- **Motion comparison** (experimental, one take per scene). Call
+  `view.startMotionCapture(source, capacity)` on a sprite already in the
+  scene. The engine records the source after physics on each advancing
+  simulation step. Allocate 2–24,000 samples per pass. At the next lap
+  boundary call `view.playMotionCapture(copy, -1)` to finish the first
+  pass and play it once, one layer below the recorded sprite. Both calls
+  return a boolean. Supply a separate unattached, non-colliding visual
+  sprite with no driving, touch, animation or movement of its own.
+  Its appearance and opacity belong to the app. The source continues
+  moving independently. Position and shortest-arc rotation follow scene
+  time. The copy hides after the recording and pauses with the scene.
+  Call `view.endMotionCapture(false)` to release the buffers, or pass
+  `true` once at the end to export a diagnostic CSV. Pass 1 contains
+  recorded states. Pass 2 contains concurrent live and interpolated copy
+  states. Times are relative milliseconds, angles are clockwise degrees,
+  coordinates and velocities are world units and units per second.
+  Missing or overflowed takes return no trace. A take is continuous,
+  without seeks, teleports, event playback or persistence.
 - **Path following**: `sprite.followPath(points, { speed, loop, rotate,
   smoothing })` walks the sprite along the points (`{ x, y }` objects or
   `[x, y]` pairs) natively at `speed` px/s — enemy patrol routes and
   bullet arcs with zero per-frame bridge traffic. `loop` runs a closed
-  circuit, `rotate` turns the sprite to face along the path, `smoothing`
-  rounds corners with that radius in px (precomputed once, not per
-  frame). A non-looping run fires `pathcomplete` at the end;
+  circuit. Set `rotate: true` to face the sprite along the path.
+  Here `smoothing` is a distance in world pixels. For example,
+  `smoothing: 20` cuts up to 20 px from each side of a corner, capped at
+  half the shorter adjacent segment. The engine precomputes the rounded
+  corners and uses the Bézier tangent to turn the sprite as it moves.
+  With `smoothing: 0` (the default), the heading changes at each waypoint.
+  The separate `smoothing` flag on a sprite sheet controls texture filtering.
+  A non-looping run fires `pathcomplete` at the end;
   `followPath(null)` stops in place. Path movement counts into the
   frame delta, so a path-driven platform still carries its riders.
 - **Tweens**: `sprite.animate({ x, y, scale, rotation, opacity, glowOpacity,
@@ -481,7 +598,7 @@ reports them.
 | Plain velocity | `velocityX/Y` (px/s), `gravity` (px/s²) | Flappy, projectiles, falling |
 | Platformer | velocity + `solidWith`, `onGround`, `land` event, `onWallLeft`/`onWallRight`, `wallhit` event | Mario-style run & jump, wall jumps |
 | Bouncing body | `restitution` (0..1) on top of `solidWith` | Balls, pinball-ish |
-| Car (`carMode`) | `throttle`, `steering` (-1..1); `enginePower`, `maxSpeed`, `turnRate`, `grip`, `drag` | Top-down racer with drift |
+| Car (`carMode`) | `throttle`, `steering` (-1..1); `enginePower`, `maxSpeed`, `turnRate`, `wheelbase`, `maxSteeringAngle`, `maxLateralAcceleration`, `grip`, `drag` | Top-down racer with drift |
 | Newtonian flight | `thrust` (px/s² along heading), `angularVelocity` (deg/s), `maxSpeed` | Asteroids |
 
 Notes:
@@ -531,11 +648,21 @@ Notes:
   visualizes the raw and simplified routes and runs a re-pathing
   chaser). A discrete query like `raycast`; see the GameView method
   table for the options.
-- **Drift is emergent** in `carMode`: lateral grip is finite, so hard
-  cornering at speed keeps sideways momentum. Lower `grip` = more drift.
+- **Wheel contacts** (optional, positive wheelbase). Set `wheelContacts` to
+  16 numbers in front-left, front-right, rear-left, rear-right order.
+  Each group is drive multiplier, brake multiplier, lateral grip multiplier
+  and rolling drag (1/s, replaces drag). Values must be finite in [0,10].
+  For example, `car.wheelContacts = [1,1,1,0.52, 0.6,0.5,0.65,1,
+  1,1,1,0.52, 0.6,0.5,0.65,1]` places the right wheels on loose soil.
+  Update only on surface changes. Unequal forces induce damped yaw.
+  Assign `[]` to restore the original car model.
+- **Drift** in `carMode`: with `wheelbase` and `maxLateralAcceleration`
+  enabled, hard cornering at speed leaves sideways momentum. Lower
+  `grip` lets that motion or a sideways collision last longer.
   `skidMarks: true` leaves fading rubber trails while drifting
   (`skidThreshold` tunes what counts, read-only `drifting` reports it —
-  handy for sound effects).
+  handy for sound effects). Set `gearSpeeds` for a simulated gear
+  indicator and tachometer, as in the Racing example.
 - **Camera**: sprites live in world coordinates; `cameraX`/`cameraY` on
   the GameView scroll the view, `cameraScale` zooms around the view
   center, and `cameraBounds` clamps the visible rect into a level rect.
@@ -997,8 +1124,11 @@ reads its simulation clock. `particles.js` and `camera.js` enable the HUD.
 
 ## Learn from the examples
 
-`example/app.js` is a launcher; each demo is a self-contained file showing
-a feature set — find the one closest to your game and start there. Shared helpers provide the back control (`example/backnav.js`), optional native action shortcuts (`example/keyboard.js`) and Pool's portrait layout (`example/pool-viewport.js`). Back uses the action bar Up arrow on Android and an overlay button on Apple:
+`example/app.js` launches the demos. Find the feature set closest to your game
+and start with its entry file. Shared helpers provide the back control
+(`example/backnav.js`), optional native action shortcuts (`example/keyboard.js`)
+and Pool's portrait layout (`example/pool-viewport.js`). Back uses the action
+bar Up arrow on Android and an overlay button on Apple.
 
 | Demo | Shows |
 |---|---|
@@ -1009,6 +1139,7 @@ a feature set — find the one closest to your game and start there. Shared help
 | `platformer.js` | Platform solids, one-way platforms, rider carrying, `maxFallSpeed`, camera follow, multi-touch controls and gamepad buttons |
 | `volley.js` | Restitution, landing and a coarse AI timer |
 | `racing.js` | `carMode`, drift, skid marks, checkpoints and laps |
+| `racing-advanced.js` | Smooth follow camera, wheel profiles or arrows, variable or digital throttle, per-wheel grip and simulated suspension damage, tire smoke, turbo, gears, RPM and bundled WAV sounds |
 | `cards.js` | Dealing, a fanned hand, selection tweens and idle wobble |
 | `asteroids.js` | Thrust, angular velocity, wrapping, pooling, blend/flash effects and audio |
 | `topdown.js` | A small sprite-built map, `ySort`, eight-way input and a decision timer |
@@ -1021,9 +1152,11 @@ a feature set — find the one closest to your game and start there. Shared help
 | `flip.js` | Draw-only flips driven by direction and inverted gravity |
 | `hitbox.js` | Global and per-sprite debug overlays with per-axis hitbox correction |
 | `blend.js` | Normal/add/multiply/screen blending and `flash()` |
+| `lighting.js` | Move a light across two ships, compare the mask under a bridge and switch lights off |
 | `text.js` | Screen-fixed HUD, world labels, text buttons, wrapping and attachment |
 | `swept.js` | Fast bullets with and without continuous collision |
 | `path.js` | Looped/smoothed paths, one-shot paths and animation chains |
+| `motion-replay.js` | Drag a ship, replay a saved segment or compare a live pass with its ghost |
 | `raycast.js` | Line of sight, ledge probes and tap-fired hitscan |
 | `queries.js` | `spritesInRect` under a draggable scanner, `spriteAt` picks and `spritesNear` blasts |
 | `zones.js` | `collision`/`collisionend`, a pressure plate and contact removal |
@@ -1084,6 +1217,141 @@ module runner uses `example/platform/android/res/values/examples.xml`.
 Keep that resource in sync with `example/i18n/en/strings.xml`.
 Run the launcher layout check with
 `node --test --test-name-pattern='all launcher demos' tests/example-layout/layout.test.js`.
+
+### Racing (Advanced)
+
+Start with the same arrows, GAS and BRK as Racing. The original oval
+is available in Racing. Racing (Advanced) opens on a circuit with S-bends
+and hairpins. Its engine power, default top speed and wheelbase on dry
+asphalt match Racing on a 1024 × 1024 surface without turbo.
+Racing (Advanced) uses `grip: 5` to reduce sideways slip and
+`maxLateralAcceleration: 1680` for wider turns at high speed.
+Switch to **Wheel** or **Pedal** independently to compare inputs.
+Reset keeps the controls you chose. Default top speed is 819.2 world
+pixels per second at any zoom.
+
+Tap **Max 100%** to lower the limit in five-point steps to 50%, then return to 100%.
+The percentage limits top speed independently of throttle. It takes effect
+during the run and stays selected across resets until
+you close the demo. Engine power, steering and grip stay the same. Lower
+surface limits still apply. Turbo temporarily raises the selected limit by 45%.
+Try **Max 75%** with the arrows to practice the hairpins.
+
+Tap **Closer** for a tighter view, **Full track** to see the entire circuit
+and **Zoom in** to follow the car again. Switching views keeps your inputs, turbo and lap progress.
+The selected view stays active across resets.
+
+The camera starts in follow mode with a fixed orientation. Native
+`follow` margins let the car move near the center of the play area.
+The camera eases into turns and looks ahead in the direction of travel.
+Resetting frames the starting line immediately.
+
+Drag around the wheel to steer up to 120° per side by default. The front wheels turn
+linearly up to 18° per side. The arrows apply the full 18° immediately.
+The touch target is a square in the bottom left corner. You can start
+a turn in the transparent space outside the rim. Only the wheel image
+rotates. The angle readout turns cyan while you hold the wheel.
+On Android, SDKs with `systemGestureExclusionRects` request priority over
+the back gesture inside that square while the wheel is active. On older
+SDKs, Android can still intercept a drag that starts at the screen edge.
+Dragging along the rim turns the wheel one degree per degree of finger
+travel. Short arcs inside the hub turn it more gently. Swiping straight
+through the center holds the angle and resumes tracking on the far side.
+Lifting your finger or cancelling the touch centers the wheel.
+Start on the center badge to slide sideways. Half a wheel of travel reaches
+full lock. Move up or down toward the rim to continue with a circular grip.
+Tap the angle button beside **Arrows** to try 120°, 180°, 240° or 270° of
+linear travel, or **Soft**, **Medium**, **Direct** and **Short** for a
+neutral band with a progressive response. All reach the same front wheel angle.
+Slide the pedal up for gas or down to brake and
+reverse. Lift to release either control. **Arrows** and **Buttons** restore
+the digital controls. See `example/racing-controls.js`.
+
+Start to the right. Follow the cyan arrows through each checkpoint in order,
+then cross the checkered finish line from left to right. White arrows mark
+future checkpoints and green checks mark completed ones. The lap counter
+shows how many checkpoints you have passed on the current lap.
+
+Passing a later checkpoint first leaves the missing one highlighted.
+Use **Full track** to find it, then drive through it in the indicated
+direction. You keep the checkpoints already earned. Each checkpoint and
+the finish line allow half a car width beyond the edge of the road.
+
+Follow the arrows around the 2048 × 2048 circuit through
+the S-bends on the right, the top straight and the two opposing hairpins.
+Nine checkpoints cover the S-bends, the top straight, the hairpins,
+the westbound straight after the second hairpin and the final turn.
+The broad bottom turn leads back to the finish. The artwork and grass tests
+share the centerline in `example/racing-circuit.js`. A single 2048 × 2048
+PNG covers the playable area at one texel per world pixel. Look for the
+red and white kerbs on the bends and the starting grid by the grandstand.
+The demo loads the image directly without a canvas module. At low speed, the
+tightest turns (226 px radius) need about 16° of front wheel angle,
+or 107° on the steering wheel. Slow down before entering the hairpins.
+
+At normal top speed the lateral acceleration limit allows a radius of
+about 400 px on asphalt. Try short arrow presses or small steering angles.
+The pedal percentage shows throttle input, while the speed readout shows
+actual motion in world pixels per second.
+
+Try the gravel strip on the top straight, then take the
+asphalt beside it. Try driving along the seam with two wheels on each side.
+The example samples the two axles in world space and sends a new contact
+array only when a value changes. The engine applies traction, braking,
+lateral grip and rolling drag at each wheel. Uneven forces turn the car.
+Tap the surface readout to simulate suspension damage (red) or repair it.
+Damage reduces lateral traction by 36% on all four tires. This is an example
+rule, not a spring simulation. Resetting repairs the car.
+
+```js
+// Racing (Advanced), with the left tires on gravel and the right tires on asphalt.
+const car = Game.createSprite({
+    sheet: carSheet, width: 108, height: 108, carMode: true,
+    enginePower: 901.12, maxSpeed: 819.2, grip: 5, drag: 0.8,
+    wheelbase: 64.8, maxSteeringAngle: 18, maxLateralAcceleration: 1680,
+    gearSpeeds: [0.32, 0.50, 0.68, 0.84, 1.15].map(r => r * 819.2)
+});
+view.add(car);
+car.wheelContacts = [
+    0.82, 0.72, 0.6, 1.1,  1, 1, 1, 0.8, // front
+    0.82, 0.72, 0.6, 1.1,  1, 1, 1, 0.8  // rear
+];
+car.steering = 0.5;
+car.throttle = 1;
+// Read car.gear and car.engineRpm on a HUD timer. Use [] to clear wheelContacts.
+```
+
+See `terrain` in `example/racing-advanced.js` for the full calculation.
+It averages the four speed limits and accounts for the grip multiplier
+already applied by the engine when setting the cornering limit.
+The demo changes grip,
+drag, top speed and the lateral acceleration limit by surface. Grass slows
+the car progressively and reduces grip while preserving checkpoint progress.
+Over the first 90 px of grass, drag rises from 0.8 to 1.5 and the terrain
+speed limit falls to 52% of the car's full speed. The lower of the selected
+and terrain limits applies. Lateral grip changes over the first 30 px.
+Four invisible walls
+at the outer edge of the grass keep the car on the map. Steer along the
+edge or reverse back onto the track. **Reset** restarts the run.
+Turbo lasts 1.8 seconds on asphalt and recharges
+after six seconds above 30 px/s on asphalt.
+
+On asphalt, the rear tires leave marks when sideways speed exceeds
+98.3 world pixels per second. The example sets `skidThreshold` to 12% of
+normal top speed so turbo keeps the same threshold. This changes when
+drift effects appear without changing grip or steering.
+
+`example/racing-sound.js` plays the bundled WAV files with `ti.game` alone.
+It crossfades two exhaust loops using native RPM and adjusts volume with
+throttle. The engine is silent at rest and fades in over the first 15% of
+top speed in either direction. Tire slip on asphalt, grass and gravel have
+separate loops. Turbo and completed laps trigger one-shot effects. Run
+`node tools/racing-sounds.js` to regenerate the seven samples.
+
+Run `node --test tests/example-input/racing.test.js` for the control and race
+tests. The assets are included. To regenerate the checkpoint markers, wheel, gravel, trackside
+scenery, the circuit and Android string resources, run
+`node tools/racing-assets.js` with `rsvg-convert` installed.
 
 ## Names and percentages
 
@@ -1248,7 +1516,7 @@ OpenGL ES 2.0 backend it requires a power-of-two texture.
 ### Sprite
 
 Sprite properties are live and R/W unless noted here. `animation`,
-`attachedTo`, `drifting`, `onGround`, `onWallLeft` and `onWallRight` are
+`attachedTo`, `drifting`, `gear`, `engineRpm`, `onGround`, `onWallLeft` and `onWallRight` are
 read-only. `animations` is portable only as a `createSprite()` option: iOS
 also accepts later assignments, while Android does not expose a setter.
 
@@ -1258,7 +1526,7 @@ also accepts later assignments, while Android does not expose a setter.
 | Sheet and touch | `sheet`: `null`; `frame`: `0`; no animations; `tileRepeat`: `false`; `draggable`, `pinchable`, `rotatable`: `false`; `touchEnabled`: `true` |
 | Motion | `velocityX`, `velocityY`, `gravity`, `gravityX`, `linearDamping`, `angularVelocity`, `thrust`, `wrapX`, `wrapShift`: `0`; `maxSpeed`: `500`; `wrapAround`, `wrapWorldX`: `false` |
 | Solids and collision | no groups; wall/ground flags: `false`; `wallSlideSpeed`: `0`; `restitution`: `0`; `impactThreshold`: `40`; `oneWay`: `false`; `carryRiders`: `true`; `solidMode`: `'block'`; hitbox scales: `1`; `hitboxShape`: `'rect'`; `swept`, `debug`: `false` |
-| Car | `carMode`: `false`; `throttle`, `steering`: `0`; `enginePower`: `600`; `turnRate`: `200`; `grip`: `4`; `drag`: `0.6`; `skidMarks`: `false`; `skidThreshold`: `0` |
+| Car | `carMode`: `false`; `throttle`, `steering`: `0`; `enginePower`: `600`; `turnRate`: `200`; `wheelbase`: `0`; `maxSteeringAngle`: `30`; `maxLateralAcceleration`: `0`; `wheelContacts`: `[]`; `grip`: `4`; `drag`: `0.6`; `skidMarks`: `false`; `skidThreshold`: `0`; `gearSpeeds`: `[]`; `gear`, `engineRpm`: `0` |
 | Idle and color | `idleAnimation`: `false`; `idleRotation`: `3`; `idleMovement`: `4`; `idleSpeed`: `1`; no tint or glow color; `glowBlur`: `0`; `glowOpacity`: `1`; `blend`: `'normal'` |
 
 #### Transform
@@ -1357,12 +1625,65 @@ device test as well.
 | `throttle` | -1 (brake/reverse) .. 1 (gas) |
 | `steering` | -1 (left) .. 1 (right) |
 | `enginePower` | Forward acceleration, px/s² (default 600) |
-| `turnRate` | deg/s at full steering and speed (default 200) |
+| `turnRate` | deg/s at full steering and speed (default 200), used when `wheelbase` is zero |
+| `wheelbase` | Distance between axles in world pixels. Positive values enable bicycle steering. Zero (default) restores `turnRate` |
+| `maxSteeringAngle` | Front wheel angle in degrees at full lock, from 0 up to but excluding 90 (default 30) |
+| `maxLateralAcceleration` | Cornering acceleration limit in world px/s² with positive `wheelbase`. Zero (default) disables it. Accepts finite nonnegative numbers at creation or later |
 | `grip` | Lateral friction, 1/s (default 4) — lower = more drift |
 | `drag` | Longitudinal friction, 1/s (default 0.6) |
 | `skidMarks` | Rear tires leave fading marks while drifting |
 | `skidThreshold` | Lateral px/s that counts as drifting; 0 = auto (20% of `maxSpeed`) |
 | `drifting` | true while lateral speed exceeds the threshold (read-only) |
+| `wheelContacts` | With `carMode` and a positive `wheelbase`, supply 16 numbers in groups of four (drive, brake, grip, drag) for front left, front right, rear left and rear right. Assign `[]` to clear. See [Racing (Advanced)](#racing-advanced) for a mixed surface |
+| `gearSpeeds` | Forward speed at redline for each simulated gear in px/s. An empty array disables the gauges |
+| `gear` | Simulated automatic gear (read-only). Reverse is -1, neutral is 0 and forward gears start at 1 |
+| `engineRpm` | Simulated engine speed in revolutions per minute (read-only). Both gauges read 0 with `carMode` off or no gears configured |
+
+Set `wheelbase` to steer by curvature. The front wheel angle is
+`steering * maxSteeringAngle` with the input limited to ±1. The turn
+radius is `wheelbase / tan(angle)` in the absence of lateral slip.
+For example, `wheelbase: 32, maxSteeringAngle: 23` gives a radius of
+about 75 px at full lock and 157 px at half lock. Higher speed covers
+the same arc sooner. Reversing flips the turn and a stationary car
+doesn't rotate. Both properties are live and ignore invalid values.
+
+For wider turns at speed, set `maxLateralAcceleration` to the square of
+your target speed divided by the minimum turn radius at that speed.
+For example, at 248 px/s a limit of 410 px/s² gives a steady radius of
+about 150 px at full lock with the geometry above. At 94 px/s the same
+car still follows the 75 px circle. The requested wheel angle stays the same.
+
+This is an arcade approximation. Steering follows the bicycle model until
+demand reaches 80% of the limit. It blends smoothly to full saturation
+at 120% of the limit. Excess demand lets the body turn ahead of the velocity.
+`grip` damps this sideways motion. Centering stops the body's steering
+immediately while existing slip settles. The limit applies to steering,
+not external impulses. With this option the speed cap includes sideways
+motion. Omitting the limit preserves both previous steering modes.
+
+For a tachometer or engine sound, supply a strictly increasing array of
+positive, finite numbers. Assign a new array to change it. The sprite
+copies the values and ignores invalid assignments. The example uses the
+`ra_gear` format string from `example/i18n/en/strings.xml`.
+
+```js
+var car = Game.createSprite({
+    sheet: carSheet, carMode: true, maxSpeed: 500,
+    gearSpeeds: [160, 250, 340, 420, 575]
+});
+gameView.add(car);
+gameView.every(100, function () {
+    gauge.text = String.format(L('ra_gear'), car.gear, car.engineRpm);
+});
+```
+
+The gauges use forward speed, excluding sideways drift. Below 1 px/s
+in either direction the engine idles in neutral at 900 RPM. RPM rises
+linearly to 7500 at the current gear's reference speed. The car shifts
+up at that speed and shifts back down below 80% of the lower gear's
+reference. Reverse uses 40% of the last reference. Changing `maxSpeed`
+for a boost or rough ground leaves the references intact. These readings
+never change the car's acceleration, steering or speed limits.
 
 #### Newtonian flight
 
@@ -1397,6 +1718,47 @@ device test as well.
 | `glowBlur` | Glow fade distance in px (a Gaussian blur with sigma = `glowBlur / 2`, fully opaque at the sprite edge and faded out about `glowBlur` px away); `0` = off. An active glow costs 2 extra draw calls per sprite per frame (shader switches) — fine for a few highlights, not for every coin on screen |
 | `glowOpacity` | Halo strength 0..1, tweenable via `animate` — fade a glow in/out without touching the blur |
 | `blend` | `'normal'`/`'add'`/`'multiply'`/`'screen'` — `add` brightens the backdrop instead of covering it (glows, fire, lasers), `multiply` darkens it (shadows, stains), `screen` lightens softly without blowing out to white (fog, soft light); costs one batch flush per mode change, so group same-blend sprites by `zIndex` |
+
+#### Experimental sprite lighting
+
+Open **Sprite lighting** and tap either ship. Compare the left ship
+(`litBase`) with the right one (`litBody`). The moving primary beam passes
+below the bridge. Tap the bridge to light it from above, then switch
+both lights off to see the original night tint. In `example/lighting.js`
+the lower beam runs on `followPath` while the upper beam uses a tween.
+To rebuild the soft alpha texture, run
+`rsvg-convert tools/spotlight.svg > example/assets/spotlight.png`.
+
+The lighting pass adds six optional values of `blend` for sprites on Android and iOS. The example lets you tap the meadow in Blend & flash to compare the original rows with moving lights.
+
+```js
+// Add the background, lower light, bridge and upper light in layer order.
+const spot = Game.createSpriteSheet({
+    image: 'assets/spotlight.png', frameWidth: 256, frameHeight: 256
+});
+const beam = Game.createSprite({ sheet: spot, x: 120, y: 280, zIndex: 2 });
+ground.tintColor = '#131f42';
+ground.blend = 'lit';
+beam.blend = 'light';
+bridge.blend = 'litCover';
+bridge.tintColor = ground.tintColor;
+bridge.zIndex = 3;
+view.add(beam);
+const accent = Game.createSprite({
+    sheet: spot, x: 260, y: 300, zIndex: 4, blend: 'lightAccent'
+});
+view.add(accent);
+view.addEventListener('tap', e => accent.animate({ x: e.x, y: e.y, duration: 220 }));
+```
+
+- A visible `light` contributes its texture alpha times its effective opacity to a shared screen-space mask. Overlapping beams combine by source-over alpha. A bright lens keeps its glow in the scene.
+- A `lit` sprite interpolates between its tint and the original texture color with weight `min(1, 2.8 * maskAlpha)`. Its opacity stays unchanged. Sprites with ordinary blending, including HUD elements, keep their existing colors.
+- A `lightAccent` source contributes to the same alpha mask as a `light`. The RGB channels retain the coverage of primary lights alone.
+- A `litBase` sprite receives primary light across its entire frame. Secondary light fades in from 66% to 83% of its height, measured from the top of the artwork before rotation and flipping. Weak secondary light gets up to 2.2 times its original weight. The gain falls smoothly to one at full exposure and applies only to the difference between combined and primary coverage. For example, set a car body to `litBase`, streetlights to `light` and headlights to `lightAccent`. The headlights illuminate the whole road and the rear third of each car. Both types of source share one mask pass.
+- A `litBody` sprite accepts secondary light across the frame wherever the mask has coverage. Its response to this light is strongest at the base and sides, softer near the top and weakest in the center. Use it for a top-down vehicle with its front facing up. Primary lights, opacity and the mask pass are unchanged. The blend example shows both receivers side by side.
+- A `litCover` receives light and clears earlier contributions in proportion to its own alpha. Draw ground lights below the cover and upper lights above it. The single mask supports opaque decks with transparent margins. It does not simulate shadows, depth or separate lighting for translucent floors.
+
+The renderer draws visible sources and covers into one reusable target at a quarter of each screen dimension. It skips this pass when no light is visible. The performance HUD counts these draws. The main scene retains full resolution. On a build without this extension, unknown blend names fall back to normal rendering. Use a matching native build on each platform.
 
 #### Methods
 

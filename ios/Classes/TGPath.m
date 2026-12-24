@@ -3,7 +3,7 @@
 #import <stdlib.h>
 #import <string.h>
 
-// Sample points per rounded corner (excluding the entry/exit points)
+// Segments per rounded corner
 static const int kSmoothSteps = 6;
 
 @implementation TGPath {
@@ -12,6 +12,7 @@ static const int kSmoothSteps = 6;
 	// _cumulative[i] = path length from the start to point i; for loops
 	// the closing segment back to point 0 exists only in totalLength.
 	float *_cumulative;
+	float *_tangents; // interleaved x,y only for rotating, rounded paths
 	int _count;
 
 	// Progress cursor, render thread only
@@ -50,6 +51,7 @@ static const int kSmoothSteps = 6;
 	free(_xs);
 	free(_ys);
 	free(_cumulative);
+	free(_tangents);
 }
 
 + (instancetype)buildWithPointsX:(const float *)rawX y:(const float *)rawY
@@ -90,9 +92,10 @@ static const int kSmoothSteps = 6;
 	// Corner rounding: cut into both adjacent segments by the radius
 	// and bridge the gap with a quadratic Bezier through the corner.
 	int corners = loop ? n : n - 2;
-	int capacity = n + corners * (kSmoothSteps + 1);
+	int capacity = (loop ? 0 : 2) + corners * (kSmoothSteps + 1);
 	float *sx = malloc(sizeof(float) * capacity);
 	float *sy = malloc(sizeof(float) * capacity);
+	float *tangents = rotate ? calloc(capacity, 2 * sizeof(float)) : NULL;
 	int count = 0;
 	if (!loop) {
 		sx[count] = px[0];
@@ -118,6 +121,11 @@ static const int kSmoothSteps = 6;
 			float u = 1.0f - t;
 			sx[count] = u * u * ax + 2.0f * u * t * cx + t * t * bx;
 			sy[count] = u * u * ay + 2.0f * u * t * cy + t * t * by;
+			if (tangents) {
+				// The quadratic's derivative is linear. Its scale does not affect heading.
+				tangents[2 * count] = u * (cx - ax) + t * (bx - cx);
+				tangents[2 * count + 1] = u * (cy - ay) + t * (by - cy);
+			}
 			count++;
 		}
 	}
@@ -130,6 +138,7 @@ static const int kSmoothSteps = 6;
 											  loop:loop rotate:rotate speed:speed];
 	free(px);
 	free(py);
+	path->_tangents = tangents;
 	free(sx);
 	free(sy);
 	return path;
@@ -161,7 +170,18 @@ static const int kSmoothSteps = 6;
 	float y1 = _ys[(_segment + 1) % _count];
 	out[0] = x0 + (x1 - x0) * t;
 	out[1] = y0 + (y1 - y0) * t;
-	out[2] = atan2f(x1 - x0, -(y1 - y0)) * 180.0f / (float)M_PI;
+	float dx = x1 - x0, dy = y1 - y0;
+	if (_tangents) {
+		int a = 2 * _segment, b = 2 * ((_segment + 1) % _count);
+		float tx = (1.0f - t) * _tangents[a] + t * _tangents[b];
+		float ty = (1.0f - t) * _tangents[a + 1] + t * _tangents[b + 1];
+		// At an open endpoint or a reversal the tangent can vanish.
+		if (tx != 0.0f || ty != 0.0f) {
+			dx = tx;
+			dy = ty;
+		}
+	}
+	out[2] = atan2f(dx, -dy) * 180.0f / (float)M_PI;
 	return finished;
 }
 
