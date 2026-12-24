@@ -36,6 +36,13 @@
 //   Slopes: hitboxShape 'rotatedRect' on tilted ramps — a crate and a ball riding down them
 //   Circular world: seamless world, camera, TileLayer and collisions at both edges
 
+// Motion recording
+//   To compare consecutive laps, use view.startMotionCapture(car, 12000)
+//   at the first crossing, view.playMotionCapture(visualCopy, -1) at the next,
+//   and view.endMotionCapture(true) at the finish for a diagnostic CSV.
+//   For a reusable ghost, beginMotionTrack records poses and splitMotionTrack
+//   returns a segment for playMotionTrack. See the motion reference in README.md.
+
 var win = Ti.UI.createWindow({
 	backgroundColor: '#202030',
 	extendSafeArea: false,   // keep content clear of the notch and home bar
@@ -163,13 +170,16 @@ addSection(L('examples_physics'), [
 
 addSection(L('examples_motion'), [
 	{ title: L('demo_flip'), start: require('/flip') },
+	{ title: L('motion_title'), start: require('/motion-replay') },
 	{ title: L('demo_path'), start: require('/path') },
 	{ title: L('demo_timescale'), start: require('/timescale') }
 ]);
 
 addSection(L('examples_graphics'), [
+	// Tap the meadow to compare litBase and litBody under primary and accent lighting.
 	{ title: L('demo_blend'), start: require('/blend') },
 	{ title: L('demo_demoscene'), start: require('/demoscene') },
+	{ title: L('light_title'), start: require('/lighting') },
 	{ title: L('demo_particles'), start: require('/particles') },
 	{ title: L('demo_text'), start: require('/text') }
 ]);
@@ -197,7 +207,8 @@ addSection(L('examples_arcade'), [
 ]);
 
 addSection(L('examples_racing'), [
-	{ title: L('demo_racing'), start: require('/racing') }
+	{ title: L('demo_racing'), start: require('/racing') },
+	{ title: L('ra_title'), start: require('/racing-advanced') }
 ]);
 
 total.text = String.format(L('examples_total'), demoCount);
