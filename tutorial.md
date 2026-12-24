@@ -16,15 +16,15 @@ or build from the repository root:
 
 ```bash
 # Android: produces android/dist/ti.game-android-<version>.zip
-(cd android && ti build -p android --build-only --sdk 13.4.1.GA)
+(cd android && ti build -p android --build-only --sdk 14.0.1.GA)
 
 # Apple (macOS): produces ios/dist/ti.game-iphone-<version>.zip
-(cd ios && ti build -p ios --build-only --sdk 13.4.1.GA)
+(cd ios && ti build -p ios --build-only --sdk 14.0.1.GA)
 ```
 
 The current package manifests require Titanium SDK 13.4.0 or later; Apple
 builds target iOS/iPadOS 15 or later and include Mac Catalyst. Both source
-builds use Titanium SDK 13.4.1.GA. If you select a different SDK for Apple,
+builds use Titanium SDK 14.0.1.GA. If you select a different SDK for Apple,
 also update Xcode's SDK path as described in [the Apple build notes](ios/README.md#build).
 
 Install the ZIP in Titanium's global modules directory or your app project.

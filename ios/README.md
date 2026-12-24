@@ -17,22 +17,22 @@ Camera effects render into a private intermediate texture only when active, then
 
 ```sh
 cd ios
-ti build -p ios --build-only --sdk 13.4.1.GA
+ti build -p ios --build-only --sdk 14.0.1.GA
 ```
 
 The CLI builds the XCFramework with iOS arm64, simulator arm64/x86_64 and Catalyst arm64/x86_64. The manifest enables `mac: true`; Xcode keeps `SDKROOT=iphoneos`, `SUPPORTED_PLATFORMS="iphoneos iphonesimulator"` and `SUPPORTS_MACCATALYST=YES`. The consuming app does not need a `default.metallib`: Metal Shading Language source is embedded and compiled once during device initialization. Initialization failures log a native diagnostic and stop the view.
 
 The module targets iOS 15, matching the minimum of Titanium 13.4's TitaniumKit.
-The build command and `titanium.xcconfig` both select SDK `13.4.1.GA`; no
+The build command and `titanium.xcconfig` both select SDK `14.0.1.GA`; no
 SDK-path or deployment-target override is needed for that version. To use a
 different installed SDK, select its version in `titanium.xcconfig` or supply
 an external SDK-path override. An external override takes this form:
 
 ```sh
 cat > /tmp/ti-game-sdk.xcconfig <<'CONFIG'
-TITANIUM_SDK_VERSION = 13.4.1.GA
+TITANIUM_SDK_VERSION = 14.0.1.GA
 CONFIG
-XCODE_XCCONFIG_FILE=/tmp/ti-game-sdk.xcconfig ti build -p ios --build-only --sdk 13.4.1.GA
+XCODE_XCCONFIG_FILE=/tmp/ti-game-sdk.xcconfig ti build -p ios --build-only --sdk 14.0.1.GA
 ```
 
 The module version remains upstream's 1.0.0; identify test artifacts by source commit and SHA-256. The build does not publish a release.
@@ -68,7 +68,7 @@ python3 tests/apple-renderer/test_prepare_demos.py
 ```
 
 The helper discovers demos from the launcher instead of requiring a fixed
-count. It uses Titanium SDK `13.4.1.GA` in the generated app; `--sdk` selects a
+count. It uses Titanium SDK `14.0.1.GA` in the generated app; `--sdk` selects a
 different installed SDK. It also enables indirect pointer events in the app's
 plist. Build and run that app for your device, Simulator or Mac Catalyst target.
 Results go to `metal-demos.json` in the diagnostic application's data directory.

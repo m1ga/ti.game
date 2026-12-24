@@ -51,7 +51,7 @@ class PrepareDemosTest(unittest.TestCase):
         self.assertIn('camera', names)
         self.assertIn('worldwrap', names)
         app = ET.parse(output / 'tiapp.xml').getroot()
-        self.assertEqual(app.findtext('sdk-version'), '13.4.1.GA')
+        self.assertEqual(app.findtext('sdk-version'), '14.0.1.GA')
 
     def test_mac_option_includes_input_and_configures_indirect_pointer_events(self):
         output, names = self.prepare('--include-input', '--sdk', '13.4.0.GA')

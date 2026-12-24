@@ -61,7 +61,7 @@ The current module version is `1.0.0`. Android uses OpenGL ES 2.0; iPhone,
 iPad and Mac Catalyst use Metal. The Apple package includes device arm64,
 Simulator arm64/x86_64 and Catalyst arm64/x86_64 libraries. Apple builds target
 iOS/iPadOS 15 or later. Both package manifests declare Titanium SDK 13.4.0
-as their minimum; both modules are built with Titanium SDK `13.4.1.GA`.
+as their minimum; both modules are built with Titanium SDK `14.0.1.GA`.
 
 Prebuilt Android and Apple ZIPs are available in [GitHub releases](https://github.com/m1ga/ti.game/releases).
 The [nightly release](https://github.com/m1ga/ti.game/releases/tag/nightly)
@@ -1204,7 +1204,7 @@ These demos do not cover every public member. In particular, there is no
 dedicated demo for `wallhit`/`wallSlideSpeed`, resource `unload()`, every
 gamepad event or every creation-time option.
 
-Run the Android launcher with `ti build -p android --sdk 13.4.1.GA` from
+Run the Android launcher with `ti build -p android --sdk 14.0.1.GA` from
 `android/` (executes `example/app.js` on a device/emulator). For Apple, build
 the module and copy `example/` into a Classic Titanium app's `Resources/`,
 register the `iphone` module and add the indirect-input plist setting above
@@ -2008,14 +2008,14 @@ behavior, change both platforms (see `AGENTS.md`).
 
 ```bash
 cd android
-ti build -p android --build-only --sdk 13.4.1.GA   # package android/dist/ti.game-android-<version>.zip
-ti build -p android --sdk 13.4.1.GA                # run the example app on a device/emulator
+ti build -p android --build-only --sdk 14.0.1.GA   # package android/dist/ti.game-android-<version>.zip
+ti build -p android --sdk 14.0.1.GA                # run the example app on a device/emulator
 
 cd ../ios                          # macOS only, after the Android commands above
-ti build -p ios --build-only --sdk 13.4.1.GA   # package iOS, Simulator and Catalyst
+ti build -p ios --build-only --sdk 14.0.1.GA   # package iOS, Simulator and Catalyst
 ```
 
-Both builds use Titanium SDK `13.4.1.GA`. The Apple Xcode project reads its SDK
+Both builds use Titanium SDK `14.0.1.GA`. The Apple Xcode project reads its SDK
 path from `ios/titanium.xcconfig`, which selects the same version. If you need a
 different installed SDK, update that setting or use the external SDK-path
 override in [ios/README.md](ios/README.md#build); the CLI's `--sdk` option alone
