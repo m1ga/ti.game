@@ -790,6 +790,11 @@ physical normal velocity, so they do not generate `solidimpact` by themselves.
   ledge. It works for solids, for `collidesWith` overlap, for `raycast` and
   under `swept: true`, and the debug overlay draws the turned box. Plain
   `'rect'` is still the default, so nothing that exists moves differently.
+  A rotated rectangle can push another rotated rectangle or a circle.
+  With `solidMode: 'push'` on both sprites and reciprocal `solidWith`
+  groups, the pair shares separation and momentum along the contact
+  normal according to mass. For a car use the full body width and length.
+  The impact changes velocity without imposing a steering angle.
   `circles.js` puts a `'rotatedRect'` diamond next to a plain rect and a
   circle; `slopes.js` rides two shapes down a tilted ramp.
 - `hitboxShape: 'circle'` makes the hitbox a circle (radius = half the
@@ -825,6 +830,72 @@ physical normal velocity, so they do not generate `solidimpact` by themselves.
   `hitboxScale`), **blue** = sprite/touch bounds, **orange dot** = anchor.
   The GameView's `debug` also turns on the performance HUD — see
   [Debug HUD](#debug-hud).
+
+### Compare angled impacts
+
+Open **Angled impacts** and tap **Angle** to cycle through −25°, 0° and
+25°. The brick travels to the right in every run. The ball starts higher
+or lower so the middle of the brick’s right face hits it. The resting ball leaves
+perpendicular to the face that hits it. The demo runs at half speed.
+
+Tap **Use blocks** to replace the balls with rotated rectangles. **Left**
+and **Right** change the two angles independently and replay the impact.
+Keep the left block at −25° and cycle the right block through 18°, −18°
+and 0° to see the target move down, up and straight ahead. **Replay**
+repeats the current setup. **Use balls** switches back and keeps the
+right angle setting for the next time you use blocks.
+
+Both lanes use the same launch speed. The top pair has equal masses.
+Below, the target has three times the mass of the brick. With the same
+contact angle it leaves at half the speed of the lighter target.
+
+This example uses the 32 × 32 wall sheet and the game view from your
+scene. The ball uses the same 64 × 64 sheet as Pool. Its visible diameter
+covers 90% of the frame. Both sprites use `pixelSnap: true` to keep their
+textures aligned with the pixel grid as they move. This rounds only the
+rendered anchor. Collision detection still uses the full position.
+
+```js
+function block(x, rotation, mass, velocityX) {
+    view.add(Game.createSprite({
+        sheet, x, y: 180, width: 80, height: 60, rotation, mass, velocityX,
+        pixelSnap: true, hitboxShape: 'rotatedRect', solidMode: 'push', restitution: 0.8,
+        collisionGroup: 'blocks', solidWith: ['blocks']
+    }));
+}
+const angle = -25;
+block(80, angle, 1, 300);
+const radius = 48 * 0.9 / 2;
+const ballY = 180 + (80 / 2 + radius) * Math.sin(angle * Math.PI / 180);
+const ballSheet = Game.createSpriteSheet({
+    image: 'assets/ball.png', frameWidth: 64, frameHeight: 64
+});
+view.add(Game.createSprite({
+    sheet: ballSheet, x: 310, y: ballY, width: 48, height: 48,
+    pixelSnap: true, hitboxShape: 'circle', hitboxScale: 0.9, mass: 1,
+    solidMode: 'push', collisionGroup: 'blocks', solidWith: ['blocks']
+}));
+```
+
+For two blocks, use this pair instead of the brick and ball above.
+
+```js
+block(80, -14, 1, 240);
+block(310, 18, 3, 0);
+```
+
+Keep both group links. A one-way solid still blocks normally. If you
+previously used two reciprocal `push` sprites for a circle and a rotated
+rectangle, both now respond to the impact. To keep a wall fixed, use
+`solidMode: 'block'` on the wall and list its group on the ball only.
+The impulse acts along the contact normal and leaves tangential velocity
+unchanged. It adds no angular impulse or new sweep algorithm.
+As with two circles, a reciprocal push between two rotated rectangles or
+between a rotated rectangle and a circle does not set `onGround`,
+`onWallLeft` or `onWallRight` for that contact or fire `land` or `wallhit`.
+Use `solidimpact` to detect the impact.
+See `example/push-boxes.js` and run
+`python3 tests/test_push_boxes.py` for the native cases.
 
 ### Play sounds
 
@@ -1167,6 +1238,7 @@ bar Up arrow on Android and an overlay button on Apple.
 | `timescale.js` | Slow/frozen scenes and game-time versus real-time timers |
 | `circles.js` | Rect/circle/rotated-rect contacts, `block` versus bilateral `push`, and `mass` |
 | `slopes.js` | Rotated-rect ramp normals and restitution supplied by a surface |
+| `push-boxes.js` | Launch balls or rotated blocks at different angles with equal and unequal masses |
 | `plinko.js` | Circular pegs, swept balls, trigger slots and `solidimpact` audio |
 | `pool.js` | Bilateral circle momentum, rails, pockets, damping and `solidimpact` |
 | `drum.js` | Circular containment, contact impulses and `solidimpact` |
@@ -1605,7 +1677,7 @@ device test as well.
 | `impactThreshold` | Minimum compensated relative normal speed in px/s for this receiver's `solidimpact` event (default 40, minimum 0). The pair rearms only after more than 100 ms of confirmed separation in game time; thresholds and gates are independent on both participants |
 | `oneWay` | As a solid: catches landings on the top edge only — pass-through from below and sideways |
 | `carryRiders` | As a solid: riders inherit this sprite's movement (default true); false for world-scroll terrain |
-| `solidMode` | As a solid: `'block'` (default — an immovable wall, what every solid did before this existed), `'contain'` (inward circular boundary: matched circles are kept *inside* its circumference instead of outside — drums, bowls, lottery cages) or `'push'` (a body in its own right: a matched circle and this one share the separation and exchange momentum along the contact normal, weighted by `mass`). The last two are circle-on-circle only, and unknown values fall back to `'block'`. `'push'` is the only one that needs agreement: **both** sprites must be `'push'` with circle hitboxes and **each must list the other's `collisionGroup`** in its own `solidWith`, or the pair falls back to one body shoving an immovable one. `'contain'` is one-directional — only the ball lists the drum |
+| `solidMode` | As a solid: `'block'` (default — an immovable wall, what every solid did before this existed), `'contain'` (inward circular boundary: matched circles are kept *inside* its circumference instead of outside — drums, bowls, lottery cages) or `'push'` (a body in its own right: a matched body and this one share the separation and exchange momentum along the contact normal, weighted by `mass`). Containment requires two circles. Unknown values fall back to `'block'`. For bilateral push, **both** sprites must be `'push'` with `'circle'` or `'rotatedRect'` hitboxes in any combination and **each must list the other's `collisionGroup`** in its own `solidWith`, or the pair falls back to one body shoving an immovable one. `'contain'` is one-directional — only the ball lists the drum |
 
 #### Collision
 

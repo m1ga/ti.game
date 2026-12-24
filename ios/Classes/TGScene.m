@@ -2102,24 +2102,42 @@ static BOOL TGRectTouchesObb(float minX, float minY, float maxX, float maxY, con
 	s.frameDeltaY -= dy * back;
 }
 
+// Populate the shared contact normal and penetration for either resolver.
+- (BOOL)boxContact:(TGSprite *)a with:(TGSprite *)b offsetX:(float)bOffsetX
+{
+	[a hitBox:_boxA];
+	[self shiftedHitBox:b offsetX:bOffsetX out:_boxB];
+	return [self obb:_boxA vsObb:_boxB out:_contact];
+}
+
+// Contact for a pair with at least one oriented box. The solver expects
+// a normal from b to a, while the circle test always points out of the box.
+- (BOOL)orientedContact:(TGSprite *)a with:(TGSprite *)b offsetX:(float)bOffsetX
+{
+	if (!a.circleHitbox && !b.circleHitbox) {
+		return [self boxContact:a with:b offsetX:bOffsetX];
+	}
+	TGSprite *circle = a.circleHitbox ? a : b;
+	TGSprite *box = a.circleHitbox ? b : a;
+	[self shiftedHitCenter:circle offsetX:(circle == b ? bOffsetX : 0.0f) out:_centerA];
+	[self shiftedHitBox:box offsetX:(box == b ? bOffsetX : 0.0f) out:_boxB];
+	if (![self circleAtX:_centerA[0] y:_centerA[1] radius:[circle hitRadius] vsObb:_boxB
+					   vx:circle.velocityX - box.velocityX vy:circle.velocityY - box.velocityY out:_contact]) {
+		return NO;
+	}
+	if (circle == b) {
+		_contact[0] = -_contact[0];
+		_contact[1] = -_contact[1];
+	}
+	return YES;
+}
+
 /** Shape-aware overlap test (rect/rect, circle/circle, circle/rect, and
  *  either of those against a rect that turns with its sprite). */
 - (BOOL)shapesOverlap:(TGSprite *)a with:(TGSprite *)b offsetX:(float)bOffsetX
 {
 	if (a.obbHitbox || b.obbHitbox) {
-		if (a.circleHitbox || b.circleHitbox) {
-			TGSprite *circle = a.circleHitbox ? a : b;
-			TGSprite *box = a.circleHitbox ? b : a;
-			[self shiftedHitCenter:circle offsetX:(circle == b ? bOffsetX : 0.0f) out:_centerA];
-			[self shiftedHitBox:box offsetX:(box == b ? bOffsetX : 0.0f) out:_boxB];
-			// overlap only needs the yes/no, so the contact normal is moot here
-			return [self circleAtX:_centerA[0] y:_centerA[1]
-							radius:[circle hitRadius] vsObb:_boxB
-								vx:0.0f vy:0.0f out:_contact];
-		}
-		[a hitBox:_boxA];
-		[self shiftedHitBox:b offsetX:bOffsetX out:_boxB];
-		return [self obb:_boxA vsObb:_boxB out:_contact];
+		return [self orientedContact:a with:b offsetX:bOffsetX];
 	}
 	if (a.circleHitbox && b.circleHitbox) {
 		[a hitCenter:_centerA];
@@ -2366,9 +2384,16 @@ static BOOL TGRectTouchesObb(float minX, float minY, float maxX, float maxY, con
 	if (!fireA && !fireB) {
 		return;
 	}
-	[a hitCenter:_centerA];
-	_impactPoint[0] = _centerA[0] - normalX * [a hitRadius];
-	_impactPoint[1] = _centerA[1] - normalY * [a hitRadius];
+	if (a.circleHitbox || b.circleHitbox) {
+		TGSprite *circle = a.circleHitbox ? a : b;
+		[circle hitCenter:_centerA];
+		// The normal points from b to a.
+		float offset = circle == a ? -[circle hitRadius] : [circle hitRadius];
+		_impactPoint[0] = _centerA[0] + normalX * offset;
+		_impactPoint[1] = _centerA[1] + normalY * offset;
+	} else {
+		[self supportPointFor:a directionX:-normalX directionY:-normalY out:_impactPoint];
+	}
 	[self fireSolidImpactFor:a other:b normalX:normalX normalY:normalY
 		 speed:speed restitution:restitution enabled:fireA];
 	[self fireSolidImpactFor:b other:a normalX:-normalX normalY:-normalY
@@ -2442,7 +2467,7 @@ static BOOL TGRectTouchesObb(float minX, float minY, float maxX, float maxY, con
 }
 
 /**
- * Bilateral circle solids: a pair that lists each other's groups and whose
+ * Bilateral circle or oriented box solids: a pair that lists each other's groups and whose
  * sprites are both in `solidMode: 'push'` is resolved once, not once per
  * direction. Separation and the closing part of the relative velocity are
  * shared by inverse mass — for two equal circles with restitution 1 that is
@@ -2461,7 +2486,7 @@ static BOOL TGRectTouchesObb(float minX, float minY, float maxX, float maxY, con
 	for (NSUInteger i = 0; i < n; i++) {
 		TGSprite *a = _tagged[i];
 		NSSet<NSString *> *ga = a.solidWith;
-		if (!a.circleHitbox || !a.visible || ga.count == 0
+		if ((!a.circleHitbox && !a.obbHitbox) || !a.visible || ga.count == 0
 				|| a.solidMode != TGSolidPush) {
 			continue;
 		}
@@ -2470,26 +2495,35 @@ static BOOL TGRectTouchesObb(float minX, float minY, float maxX, float maxY, con
 			if (b.taggedIndex <= (NSInteger)i || ![self isBilateralPair:a with:b groups:ga]) {
 				continue;
 			}
-			[a hitCenter:_centerA];
-			[self shiftedHitCenter:b offsetX:[self periodicOffsetFrom:a to:b] out:_centerB];
-			float dx = _centerA[0] - _centerB[0];
-			float dy = _centerA[1] - _centerB[1];
-			float sum = [a hitRadius] + [b hitRadius];
-			float d2 = dx * dx + dy * dy;
-			if (d2 >= sum * sum) {
-				continue;
-			}
 			float nx, ny, penetration;
-			if (d2 > 1e-6f) {
-				float d = sqrtf(d2);
-				nx = dx / d;
-				ny = dy / d;
-				penetration = sum - d;
+			if (a.obbHitbox || b.obbHitbox) {
+				if (![self orientedContact:a with:b offsetX:[self periodicOffsetFrom:a to:b]]) {
+					continue;
+				}
+				nx = _contact[0];
+				ny = _contact[1];
+				penetration = _contact[2];
 			} else {
-				// concentric — the geometry carries no direction
-				nx = 0.0f;
-				ny = -1.0f;
-				penetration = sum;
+				[a hitCenter:_centerA];
+				[self shiftedHitCenter:b offsetX:[self periodicOffsetFrom:a to:b] out:_centerB];
+				float dx = _centerA[0] - _centerB[0];
+				float dy = _centerA[1] - _centerB[1];
+				float sum = [a hitRadius] + [b hitRadius];
+				float d2 = dx * dx + dy * dy;
+				if (d2 >= sum * sum) {
+					continue;
+				}
+				if (d2 > 1e-6f) {
+					float d = sqrtf(d2);
+					nx = dx / d;
+					ny = dy / d;
+					penetration = sum - d;
+				} else {
+					// concentric — the geometry carries no direction
+					nx = 0.0f;
+					ny = -1.0f;
+					penetration = sum;
+				}
 			}
 			// Share the separation by inverse mass instead of moving one
 			// body all of it: the lighter body gives way
@@ -2525,20 +2559,21 @@ static BOOL TGRectTouchesObb(float minX, float minY, float maxX, float maxY, con
 	}
 }
 
-/** Both circles, both visible, both in push mode, and each listing the
+/** Circles and oriented boxes in any combination, both visible, both in push mode, and each listing the
  *  other's group. Anything less falls through to the ordinary one-sided
  *  resolver, so `solidWith` keeps its old meaning by default — including a
  *  one-way pairing, where only one side names the other. */
 - (BOOL)isBilateralPair:(TGSprite *)a with:(TGSprite *)b groups:(NSSet<NSString *> *)ga
 {
-	if (!a.circleHitbox || !a.visible || a.solidMode != TGSolidPush) {
+	if (!a.visible || a.solidMode != TGSolidPush) {
 		return NO;
 	}
-	if (!b.circleHitbox || !b.visible || b.solidMode != TGSolidPush) {
+	if (!b.visible || b.solidMode != TGSolidPush) {
 		return NO;
 	}
 	NSSet<NSString *> *gb = b.solidWith;
-	return a.collisionGroup != nil && b.collisionGroup != nil
+	return (a.circleHitbox || a.obbHitbox) && (b.circleHitbox || b.obbHitbox)
+		&& a.collisionGroup != nil && b.collisionGroup != nil
 		&& [ga containsObject:b.collisionGroup]
 		&& [gb containsObject:a.collisionGroup];
 }
@@ -2575,6 +2610,9 @@ static BOOL TGRectTouchesObb(float minX, float minY, float maxX, float maxY, con
 			if (solid == s || group == nil || !solid.visible || ![groups containsObject:group]) {
 				continue;
 			}
+			if (s.obbHitbox && [self isBilateralPair:s with:solid groups:groups]) {
+				continue; // already resolved once as a pair
+			}
 			// Bounciness belongs to the contact, not to one side of it: the
 			// springier of the two surfaces wins, the way Box2D mixes it.
 			// Every solid defaults to 0, so a scene that never sets it on a
@@ -2588,9 +2626,7 @@ static BOOL TGRectTouchesObb(float minX, float minY, float maxX, float maxY, con
 				// tilted platform pushes along its own face — which is what
 				// lets a rider slide down a slope instead of standing on an
 				// invisible ledge.
-				[s hitBox:_boxA];
-				[self shiftedHitBox:solid offsetX:solidOffsetX out:_boxB];
-				if (![self obb:_boxA vsObb:_boxB out:_contact]) {
+				if (![self boxContact:s with:solid offsetX:solidOffsetX]) {
 					continue;
 				}
 				float nx = _contact[0];

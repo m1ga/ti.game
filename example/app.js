@@ -18,6 +18,8 @@
 //              with the debug HUD on
 //   Rhythm: DDR-style — catch falling gems on the beat pads
 //   Camera: dead-zone follow, bounds, zoom buttons and screen shake
+//   For vehicle contact, give each car hitboxShape: 'rotatedRect', solidMode: 'push',
+//   collisionGroup: 'cars' and solidWith: ['cars'] to exchange momentum along the struck face.
 //   Circle solids: three emitters; every ball can hit any shape and push the other emitted balls
 //   Rope: native Verlet ropes — drag the balls they hang from
 //   Flip: flipX/flipY from movement — patrols turn around, tap flips gravity
@@ -159,6 +161,7 @@ if (Ti.Platform.osname === 'macos') {
 addSection(L('examples_input'), input);
 
 addSection(L('examples_physics'), [
+	{ title: L('push_title'), start: require('/push-boxes') },
 	{ title: L('demo_drum'), start: require('/drum') },
 	{ title: L('demo_circles'), start: require('/circles') },
 	{ title: L('demo_hitbox'), start: require('/hitbox') },

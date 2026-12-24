@@ -87,6 +87,56 @@ test('Plinko has a continuous chip-sized gap through every staggered peg row',()
  }
 });
 
+test('Angled impacts changes the face angle and target without changing the launch',()=>{
+ const {view,objects}=fixture('push-boxes',2,360,688);
+ const click=title=>objects.find(s=>s.title===title).emit('click');
+ view.removeAllSprites=()=>{view.children.length=0;};
+ const speed=view.children[0].velocityX;
+ assert.ok(speed>0);
+ function check(angle,shape,rightAngle=0) {
+  assert.equal(objects.find(s=>s.title==='push_right').visible,shape==='rotatedRect');
+  const bodies=view.children;
+  assert.deepEqual(bodies.map(s=>s.mass),[1,1,1,3]);
+  for(const [brick,target] of [[bodies[0],bodies[1]],[bodies[2],bodies[3]]]) {
+   assert.ok(brick.x<target.x);
+   if(shape==='circle') {
+    // At first contact the ball's centre must project onto the face midpoint.
+    const tilt=angle*Math.PI/180, radius=target.width*target.hitboxScale/2;
+    const midpointY=brick.y+brick.width/2*Math.sin(tilt);
+    const contactY=target.y-radius*Math.sin(tilt);
+    const alongFace=(contactY-midpointY)/Math.cos(tilt);
+    assert.ok(Math.abs(alongFace)<1e-6, 'off-centre contact by '+alongFace+' px');
+   } else {
+    assert.equal(target.y,brick.y);
+   }
+   assert.equal(brick.hitboxShape,'rotatedRect');
+   assert.equal(brick.rotation,angle);
+   assert.equal(brick.velocityX,speed);
+   assert.equal(target.hitboxShape,shape);
+   assert.equal(target.rotation,rightAngle);
+   assert.equal(target.velocityX,0);
+   assert.ok(brick.solidWith.includes(target.collisionGroup) && target.solidWith.includes(brick.collisionGroup));
+   assert.ok(brick.solidMode==='push' && target.solidMode==='push');
+  }
+ }
+ check(-25,'circle');
+ click('push_angle'); check(0,'circle');
+ click('push_angle'); check(25,'circle');
+ click('push_blocks');
+ for(const tilt of [25,-25,0]) {
+  for(const other of [18,-18,0]) {
+   check(tilt,'rotatedRect',other);
+   click('push_right');
+  }
+  click('push_left');
+ }
+ click('push_right');
+ view.children[0].x=9999;
+ click('push_again'); check(25,'rotatedRect',-18);
+ click('push_balls'); check(25,'circle');
+ click('push_blocks'); check(25,'rotatedRect',-18);
+});
+
 test('all sixteen Pool balls start within the vertical felt, with cue below rack',()=>{
  const f=fixture('pool');const {width:W,height:H}=f.surface;
  const balls=f.objects.filter(item=>item.collisionGroup==='ball');assert.equal(balls.length,16);

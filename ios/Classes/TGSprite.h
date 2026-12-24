@@ -253,9 +253,9 @@
 //   TGSolidContain — inward circular boundary: circles matched to it are
 //                    kept *inside* its circumference instead of outside
 //                    (drums, bowls, lottery cages). Circle-on-circle only.
-//   TGSolidPush    — a body in its own right: a matched circle and this
+//   TGSolidPush    — a body in its own right: a matched body and this
 //                    one share the separation and exchange momentum along
-//                    the contact normal (equal masses). Circle-on-circle only.
+//                    the contact normal by inverse mass. Circle pairs or OBB pairs.
 typedef NS_ENUM(int, TGSolidMode) {
 	TGSolidBlock = 0,
 	TGSolidContain = 1,
