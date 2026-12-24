@@ -1,5 +1,9 @@
 package ti.game.engine;
 
+import android.opengl.EGL14;
+import android.opengl.EGLDisplay;
+import android.opengl.EGLExt;
+import android.opengl.EGLSurface;
 import android.opengl.GLES20;
 import android.opengl.GLSurfaceView;
 import android.opengl.Matrix;
@@ -13,8 +17,8 @@ import org.appcelerator.kroll.KrollDict;
 import org.appcelerator.kroll.KrollProxy;
 
 /**
- * The native game loop. Runs on the GLSurfaceView's render thread in
- * continuous mode: computes delta time, ticks the scene (animations,
+ * The native game loop. Runs on the GLSurfaceView's render thread
+ * once per requested frame: computes delta time, ticks the scene (animations,
  * tweens), lazily uploads textures, then batches all sprites.
  *
  * Projection is orthographic with top-left origin, y-down, in surface
@@ -33,6 +37,8 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 	private final float[] projection = new float[16];
 	private final float[] screenProjection = new float[16]; // screenFixed sprites
 
+	private EGLDisplay display;
+	private EGLSurface surface;
 	private long lastFrameNanos = 0;
 	private float effectTime = 0f; // drives the glitch animation
 	private boolean wasMeasuring = false;
@@ -63,6 +69,11 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 	public void setMaxFps(int fps)
 	{
 		maxFps = Math.max(0, fps);
+	}
+
+	public int getMaxFps()
+	{
+		return maxFps;
 	}
 
 	/** Display refresh rate in Hz — the baseline the dropped-frame count is
@@ -96,6 +107,10 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 	@Override
 	public void onSurfaceChanged(GL10 unused, int width, int height)
 	{
+		display = EGL14.eglGetCurrentDisplay();
+		String extensions = EGL14.eglQueryString(display, EGL14.EGL_EXTENSIONS);
+		surface = extensions != null && extensions.contains("EGL_ANDROID_presentation_time")
+			? EGL14.eglGetCurrentSurface(EGL14.EGL_DRAW) : null;
 		surfaceWidth = width;
 		surfaceHeight = height;
 		scene.worldWidth = width;
@@ -160,23 +175,6 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 	@Override
 	public void onDrawFrame(GL10 unused)
 	{
-		// GLSurfaceView has no frame rate API — delaying the swap makes the
-		// next frame land on a later vsync slot (~fps on faster displays).
-		// The 1 ms margin leaves the final alignment to vsync.
-		int fps = maxFps;
-		if (fps > 0 && lastFrameNanos != 0) {
-			long sleepNanos = 1_000_000_000L / fps - (System.nanoTime() - lastFrameNanos) - 1_000_000L;
-			if (sleepNanos > 0) {
-				try {
-					Thread.sleep(sleepNanos / 1_000_000L, (int) (sleepNanos % 1_000_000L));
-				} catch (InterruptedException e) {
-					Thread.currentThread().interrupt();
-				}
-			}
-		}
-
-		// Read after the sleep above: a frame rate cap is not work, and
-		// timing it as such would make every capped frame look expensive
 		long now = System.nanoTime();
 		long intervalNanos = (lastFrameNanos == 0) ? 0L : now - lastFrameNanos;
 		float dt = (lastFrameNanos == 0) ? 0f : intervalNanos / 1_000_000_000f;
@@ -384,6 +382,12 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 			batch.setScreenSpace(true);
 			hud.draw(batch, textures.whiteTexture(), hudFont, surfaceWidth, surfaceHeight, screenScale);
 			batch.end();
+		}
+
+		// Mark this frame ready for the earliest presentation. With automatic
+		// timestamps Android may keep showing older poses after a missed vsync.
+		if (surface != null) {
+			EGLExt.eglPresentationTimeANDROID(display, surface, now);
 		}
 
 		if (measuring) {

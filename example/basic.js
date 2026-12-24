@@ -16,7 +16,9 @@ module.exports = function () {
 
 	var gameView = Game.createGameView({
 		backgroundColor: '#202030',
-		maxFps: 60 // cap 120 Hz (ProMotion) displays; 0 = display refresh rate
+		// Cap 120 Hz displays (including ProMotion) at 60 FPS. Use 0 for the
+		// platform default or try 90 or 120 to request that rate on Android.
+		maxFps: 60
 	});
 
 	var sheet = Game.createSpriteSheet({

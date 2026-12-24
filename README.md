@@ -1453,7 +1453,7 @@ Tween easing constants are `EASE_LINEAR`, `EASE_IN`, `EASE_OUT`,
 | `removeAllSprites()` | method | — | Remove Sprite/Text objects and their attachments only. Emitters, ropes and tile layers remain and must be removed separately |
 | `pause()` / `resume()` | method | — | Stop or restart the render loop. App lifecycle handling is automatic |
 | `backgroundColor` | R/W | — | Native scene clear color |
-| `maxFps` | R/W | `0` | Requested frame cap; `0` leaves display scheduling to the platform |
+| `maxFps` | R/W | `0` | Requested frame cap. `0` leaves display scheduling to the platform. On Android, a supported cap above 60 (for example, `maxFps: 90` or `maxFps: 120`) also requests that refresh rate while the view is visible and running. Android may choose a lower rate. An existing host window preference takes priority |
 | `timeScale` | R/W | `1` | Multiplier for physics, animations, tweens, particles, timers and camera. `0` freezes those systems while rendering and touch continue |
 | `surfaceWidth` / `surfaceHeight` | read-only | — | Current surface size in pixels |
 | `inputMap` | R/W | `{}` | Contexts containing named actions and keyboard/mouse/gamepad bindings; invalid maps throw without replacing the current map |
