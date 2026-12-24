@@ -386,8 +386,7 @@ static inline float snapToPixel(TGSprite *s, float value, float origin, float sc
 				 x1:x1 y1:y1 u1:u1 v1:v0
 				 x2:x2 y2:y2 u2:u0 v2:v1
 				 x3:x3 y3:y3 u3:u1 v3:v1
-				  r:(_maskPass ? alpha : s.tintR * alpha) g:(_maskPass ? alpha : s.tintG * alpha)
-				  b:(_maskPass ? alpha : s.tintB * alpha) a:alpha];
+				  r:s.tintR * alpha g:s.tintG * alpha b:s.tintB * alpha a:alpha];
 
 	// Flash: the silhouette shader stamps a solid-color copy of the
 	// frame on top, fading out as flashRemaining runs down — reads as
@@ -604,6 +603,11 @@ static inline float *putVertex(float *v, float x, float y, float u, float uv,
 			   x3:(float)x3 y3:(float)y3 u3:(float)u3 v3:(float)v3
 				r:(float)r g:(float)g b:(float)b a:(float)a
 {
+	// The light mask stores coverage, not color: tints, flashes and
+	// glows must not leak into its RGB channels.
+	if (_maskPass) {
+		r = g = b = a;
+	}
 	// A negative vertex alpha marks the top of the artwork. The vertex
 	// shader restores opacity before interpolation. No extra buffer or
 	// per-frame uniforms, including for mirrored frames in an atlas.
