@@ -182,6 +182,7 @@ addSection(L('examples_graphics'), [
 	// Tap the meadow to compare litBase and litBody under primary and accent lighting.
 	{ title: L('demo_blend'), start: require('/blend') },
 	{ title: L('demo_demoscene'), start: require('/demoscene') },
+	{ title: L('scale_title'), start: require('/display-scale') },
 	{ title: L('light_title'), start: require('/lighting') },
 	{ title: L('demo_particles'), start: require('/particles') },
 	{ title: L('demo_text'), start: require('/text') }

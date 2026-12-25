@@ -347,7 +347,34 @@ keep a single native game loop instead of accumulating GL/render threads. Your
 app should still clear its own JavaScript timers and close unrelated resources
 when appropriate; no special cleanup is required for the `GameView` renderer.
 
-**iOS Simulator.** The Metal port preserves the previous 1x logical drawable policy for comparison. Real iPhone and iPad builds keep their native screen scale. Simulator performance does not establish physical-device performance; controlled comparisons remain pending.
+**iOS Simulator.** The Metal view uses the window’s screen scale on the
+simulator, iPhone and iPad. A 400 × 200 point game view on a 3× display
+has a 1200 × 600 pixel drawable. Use the rendered surface dimensions for
+camera framing and keep touch coordinates in the same space. Older builds
+inherited a 1× simulator limit from OpenGL ES and enlarged that image.
+Check the installed binary before comparing screenshots. Measure performance
+on physical hardware. Controlled performance comparisons remain pending.
+
+Open **Display scale** in the iOS Simulator. The window title is
+**Display scale (iOS Simulator)**. The label below the instructions shows
+the drawable size in pixels. Tap a brick and check that the crosshair lands on it.
+The texture repeats at its native resolution. Compare the same device
+profile across builds. No new scale setting is required. With the default
+camera, use surface pixels directly for the target sprite.
+
+```js
+view.addEventListener('resize', e => {
+    target.x = e.width / 2;
+    target.y = e.height / 2;
+});
+view.addEventListener('tap', e => {
+    target.x = Math.round(e.x);
+    target.y = Math.round(e.y);
+});
+```
+
+See `example/display-scale.js`. The same demo runs on Android for
+comparison. The drawable change applies only to the iOS Simulator.
 
 ## Building blocks
 
@@ -1221,6 +1248,7 @@ bar Up arrow on Android and an overlay button on Apple.
 | `particles.js` | Continuous and burst emitters, a sprite target and HUD telemetry |
 | `rhythm.js` | Pooled notes, native velocity, view `press` controls and audio feedback |
 | `camera.js` | Two-axis follow with look-ahead, bounds, `zoomTo`, shake, camera effects, parallax and a `topRight` HUD |
+| `display-scale.js` | Read surface dimensions and tap to place a pixel-aligned target |
 | `rope.js` | A rope pinned to a sprite and a fixed-head rope with a tail weight |
 | `flip.js` | Draw-only flips driven by direction and inverted gravity |
 | `hitbox.js` | Global and per-sprite debug overlays with per-axis hitbox correction |

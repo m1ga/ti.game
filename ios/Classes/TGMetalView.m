@@ -106,11 +106,7 @@
 }
 - (void)updateDrawableSize
 {
-#if TARGET_OS_SIMULATOR
-	CGFloat scale = 1.0; // baseline policy, matching the previous OpenGL surface
-#else
 	CGFloat scale = (self.window.screen ?: UIScreen.mainScreen).scale;
-#endif
 	BOOL scaleChanged = self.contentScaleFactor != scale;
 	self.contentScaleFactor = scale;
 	CAMetalLayer *layer = (CAMetalLayer *)self.layer;
