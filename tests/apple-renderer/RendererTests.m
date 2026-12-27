@@ -95,11 +95,32 @@
 - (void)updateContentScale:(CGFloat)scale;
 @end
 @interface FixedTouch : NSObject
+@property CGPoint point;
+@property NSTimeInterval timestamp;
 @end
 @implementation FixedTouch
+- (instancetype)init
+{
+	if ((self = [super init])) {
+		_point = CGPointMake(10, 15);
+	}
+	return self;
+}
 - (CGPoint)locationInView:(UIView *)view
 {
-	return CGPointMake(10, 15);
+	return self.point;
+}
+@end
+
+// Reproduce a camera update between a touch's world mapping and hit testing.
+@interface MovingTouchScene : TGScene
+@end
+@implementation MovingTouchScene
+- (float)screenToWorldX:(float)x
+{
+	float position = [super screenToWorldX:x];
+	self.cameraX += 240;
+	return position;
 }
 @end
 
@@ -722,6 +743,39 @@ static void *NativeIvar(id object, const char *name)
 	[view layoutIfNeeded];
 	XCTAssertEqual(layer.drawableSize.width, floor(111.5 * scale));
 	XCTAssertEqual(layer.drawableSize.height, floor(61.5 * scale));
+}
+
+- (void)testScreenFixedDragKeepsGrabPointDuringCameraUpdates
+{
+	TGScene *scene = [MovingTouchScene new];
+	TGTouchController *input = [[TGTouchController alloc] initWithScene:scene viewProxy:nil contentScale:2];
+	TGSprite *sprite = [TGSprite new];
+	sprite.width = sprite.height = 80;
+	sprite.x = 100;
+	sprite.y = 150;
+	sprite.screenFixed = sprite.draggable = YES;
+	[scene add:sprite];
+	FixedTouch *touch = [FixedTouch new];
+	NSSet *touches = [NSSet setWithObject:touch];
+	touch.point = CGPointMake(57, 63); // Offset (+14, -24) in surface pixels.
+	[input touchesBegan:touches inView:nil];
+	scene.cameraScale = 2;
+	touch.point = CGPointMake(58, 63);
+	[input touchesMoved:touches inView:nil];
+	XCTAssertFalse(sprite.dragged);
+	touch.point = CGPointMake(97, 73);
+	[input touchesMoved:touches inView:nil];
+	XCTAssertTrue(sprite.dragged);
+	XCTAssertEqual(sprite.x, 180);
+	XCTAssertEqual(sprite.y, 170);
+	scene.cameraY += 120;
+	scene.cameraScale = 0.5;
+	touch.point = CGPointMake(44, 81);
+	[input touchesMoved:touches inView:nil];
+	XCTAssertEqual(sprite.x, 74);
+	XCTAssertEqual(sprite.y, 186);
+	[input touchesEnded:touches inView:nil];
+	XCTAssertFalse(sprite.dragged);
 }
 
 - (void)testChangingDisplayScaleUpdatesTouchCoordinatesAndSlop

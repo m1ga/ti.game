@@ -219,6 +219,8 @@
 
 /** Topmost sprite under the point (front to back), or nil. */
 - (TGSprite *)hitTestX:(float)x y:(float)y;
+/** Pointer input supplies the original surface pixels for screenFixed sprites. */
+- (TGSprite *)hitTestX:(float)x y:(float)y surface:(CGPoint)surface;
 
 /**
  * Spatial queries (gameView.spritesInRect / spritesNear / spriteAt): the

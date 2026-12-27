@@ -3292,12 +3292,21 @@ public class Scene
 	/** Topmost sprite under the point (front to back), or null. */
 	public Sprite hitTest(float x, float y)
 	{
+		return hitTest(x, y, worldToScreenX(x), worldToScreenY(y));
+	}
+
+	/** A pointer already has surface coordinates. Never reconstruct them from a moving camera. */
+	Sprite hitTest(float x, float y, float surfaceX, float surfaceY)
+	{
 		List<Sprite> list = orderedSnapshot();
 		for (int i = list.size() - 1; i >= 0; i--) {
 			Sprite s = list.get(i);
-			float hitX = (worldWrapXEnabled && s.wrapWorldX && !s.screenFixed)
-				? nearestWorldX(x, s.x) : x;
-			if (s.hitTest(hitX, y)) {
+			if (s.screenFixed) {
+				if (s.hitTestPoint(surfaceX, surfaceY)) return s;
+				continue;
+			}
+			float hitX = (worldWrapXEnabled && s.wrapWorldX) ? nearestWorldX(x, s.x) : x;
+			if (s.hitTestPoint(hitX, y)) {
 				return s;
 			}
 		}

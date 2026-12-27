@@ -420,5 +420,7 @@ typedef NS_ENUM(int, TGSolidMode) {
 
 /** Hit test in world coordinates, respecting rotation, scale and anchor. */
 - (BOOL)hitTestX:(float)px y:(float)py;
+/** Surface pixels for screenFixed, world coordinates for other sprites. */
+- (BOOL)hitTestPointX:(float)px y:(float)py;
 
 @end

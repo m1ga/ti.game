@@ -1645,7 +1645,7 @@ also accepts later assignments, while Android does not expose a setter.
 | `opacity` | 0..1 or `'50%'` (default 1); 0 also disables touch |
 | `visible` | false hides the sprite and removes it from touch and collision |
 | `pixelSnap` | Snap only the rendered anchor to the framebuffer pixel grid (default false); physics and live `x`/`y` stay subpixel floats |
-| `screenFixed` | `x`/`y` become surface coordinates; camera position, zoom and shake are ignored (HUDs, on-screen buttons) — touch maps back automatically |
+| `screenFixed` | `x`/`y` become surface coordinates. Camera position, zoom and shake are ignored (HUDs, on-screen buttons). Hit testing and dragging use the original touch in surface pixels. Grabbing a sprite off-center preserves that offset even if the camera moves or zooms during the gesture. |
 | `scrollFactor` | Parallax: how much camera travel (and shake) moves this sprite — `1` (default) normal world sprite, `0.5` half-speed background layer, `0` pinned to the view but still zooming around the view center (unlike `screenFixed`). Rendering and touch mapping only: `x`/`y`, physics and collisions stay in plain world coordinates |
 | `zIndex` | Draw order (higher = in front) |
 | `ySort` | Within the same `zIndex`, sort by bottom edge — top-down depth (see below) |

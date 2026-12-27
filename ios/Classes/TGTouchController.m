@@ -113,30 +113,25 @@ static const NSTimeInterval kTapTimeout = 0.3;
 }
 
 /** Touch in world space: surface pixels mapped through camera + zoom. */
-- (CGPoint)worldPoint:(UITouch *)touch inView:(UIView *)view
+- (CGPoint)worldPointForSurface:(CGPoint)p
 {
-	CGPoint p = [self surfacePoint:touch inView:view];
 	return CGPointMake([_scene screenToWorldX:(float)p.x],
 					   [_scene screenToWorldY:(float)p.y]);
 }
 
 /** Gestures track coordinates in the sprite's own space, so drags on
  *  screenFixed sprites (HUD buttons) follow the finger 1:1. */
-- (float)toSpriteSpaceX:(TGSprite *)s x:(float)wx
+- (CGPoint)pointForSprite:(TGSprite *)s surface:(CGPoint)surface world:(CGPoint)world
 {
 	if (s.screenFixed) {
-		return [_scene worldToScreenX:wx];
+		return surface;
 	}
-	// parallax sprites render shifted by the unapplied camera travel
-	return (s.scrollFactor != 1.0f) ? wx - (1.0f - s.scrollFactor) * _scene.cameraX : wx;
-}
-
-- (float)toSpriteSpaceY:(TGSprite *)s y:(float)wy
-{
-	if (s.screenFixed) {
-		return [_scene worldToScreenY:wy];
+	float scroll = s.scrollFactor;
+	if (scroll != 1.0f) {
+		world.x -= (1.0f - scroll) * _scene.cameraX;
+		world.y -= (1.0f - scroll) * _scene.cameraY;
 	}
-	return (s.scrollFactor != 1.0f) ? wy - (1.0f - s.scrollFactor) * _scene.cameraY : wy;
+	return world;
 }
 
 static float distanceBetween(float x0, float y0, float x1, float y1)
@@ -222,7 +217,8 @@ static void fireOnSprite(TGSprite *sprite, NSString *event, NSDictionary *data)
 {
 	for (UITouch *touch in touches) {
 		[_activeTouches addObject:touch];
-		CGPoint p = [self worldPoint:touch inView:view];
+		CGPoint surface = [self surfacePoint:touch inView:view];
+		CGPoint p = [self worldPointForSurface:surface];
 		float wx = (float)p.x;
 		float wy = (float)p.y;
 
@@ -233,7 +229,6 @@ static void fireOnSprite(TGSprite *sprite, NSString *event, NSDictionary *data)
 			// surface pixels — before anything maps them into world space.
 			// With the HUD off hitTest returns on an atomic read and the
 			// game never notices this branch exists.
-			CGPoint surface = [self surfacePoint:touch inView:view];
 			_hudCaptured = [_scene.hud hitTestX:(float)surface.x y:(float)surface.y];
 			if (_hudCaptured) {
 				[_scene.hud toggleExpanded];
@@ -242,11 +237,11 @@ static void fireOnSprite(TGSprite *sprite, NSString *event, NSDictionary *data)
 			_downX = wx;
 			_downY = wy;
 			_downTime = touch.timestamp;
-			[self pointerDown:touch x:wx y:wy];
+			[self pointerDown:touch surface:surface world:p];
 			[self fireOnView:@"press" x:wx y:wy];
 		} else {
 			// ACTION_POINTER_DOWN
-			BOOL claimed = [self pointerDown:touch x:wx y:wy];
+			BOOL claimed = [self pointerDown:touch surface:surface world:p];
 			if (!claimed && _activeTouches.count == 2) {
 				// second finger on empty space (or the held sprite
 				// itself) modifies the held sprite: pinch / rotate
@@ -263,14 +258,14 @@ static void fireOnSprite(TGSprite *sprite, NSString *event, NSDictionary *data)
 
 /** Hit-tests a new finger and claims the sprite (a new TGGesture) if no
  *  other finger holds it yet. Returns whether a sprite was claimed. */
-- (BOOL)pointerDown:(UITouch *)touch x:(float)wx y:(float)wy
+- (BOOL)pointerDown:(UITouch *)touch surface:(CGPoint)surface world:(CGPoint)world
 {
-	TGSprite *hit = [_scene hitTestX:wx y:wy];
+	TGSprite *hit = [_scene hitTestX:(float)world.x y:(float)world.y surface:surface];
 	if (hit == nil || [self gestureForSprite:hit] != nil) {
 		return NO;
 	}
-	float tx = [self toSpriteSpaceX:hit x:wx];
-	float ty = [self toSpriteSpaceY:hit y:wy];
+	CGPoint point = [self pointForSprite:hit surface:surface world:world];
+	float tx = (float)point.x, ty = (float)point.y;
 	TGGesture *g = [TGGesture new];
 	g.touch = touch;
 	g.sprite = hit;
@@ -342,7 +337,9 @@ static void fireOnSprite(TGSprite *sprite, NSString *event, NSDictionary *data)
 		if (g.sprite == target) {
 			continue; // two-finger gesture owns this sprite
 		}
-		CGPoint p = [self worldPoint:touch inView:view];
+		CGPoint surface = [self surfacePoint:touch inView:view];
+		CGPoint p = g.sprite.screenFixed ? surface :
+			[self pointForSprite:g.sprite surface:surface world:[self worldPointForSurface:surface]];
 		[self drag:g toX:(float)p.x y:(float)p.y time:touch.timestamp];
 	}
 }
@@ -350,8 +347,6 @@ static void fireOnSprite(TGSprite *sprite, NSString *event, NSDictionary *data)
 - (void)drag:(TGGesture *)g toX:(float)tx y:(float)ty time:(NSTimeInterval)now
 {
 	TGSprite *s = g.sprite;
-	tx = [self toSpriteSpaceX:s x:tx];
-	ty = [self toSpriteSpaceY:s y:ty];
 	if (!g.dragging && distanceBetween(tx, ty, g.downX, g.downY) > [self slopFor:s]) {
 		g.dragging = YES;
 		s.dragged = YES;
@@ -410,14 +405,15 @@ static void fireOnSprite(TGSprite *sprite, NSString *event, NSDictionary *data)
 - (void)touchesEnded:(NSSet<UITouch *> *)touches inView:(UIView *)view
 {
 	for (UITouch *touch in touches) {
-		CGPoint p = [self worldPoint:touch inView:view];
+		CGPoint surface = [self surfacePoint:touch inView:view];
+		CGPoint p = [self worldPointForSurface:surface];
 		float upX = (float)p.x;
 		float upY = (float)p.y;
 		[_activeTouches removeObjectIdenticalTo:touch];
 
 		if (_activeTouches.count > 0) {
 			// ACTION_POINTER_UP
-			[self finishGestureForTouch:touch x:upX y:upY time:touch.timestamp allowTap:YES];
+			[self finishGestureForTouch:touch surface:surface world:p allowTap:YES];
 			if (_activeTouches.count < 2) {
 				// the last throttled values are the ones that stick
 				if (_rotatePending && _modifierTarget != nil) {
@@ -446,7 +442,7 @@ static void fireOnSprite(TGSprite *sprite, NSString *event, NSDictionary *data)
 			[self fireOnView:@"tap" x:upX y:upY];
 		}
 		[self fireOnView:@"release" x:upX y:upY];
-		[self finishGestureForTouch:touch x:upX y:upY time:touch.timestamp allowTap:YES];
+		[self finishGestureForTouch:touch surface:surface world:p allowTap:YES];
 		[self resetAll];
 	}
 }
@@ -464,11 +460,11 @@ static void fireOnSprite(TGSprite *sprite, NSString *event, NSDictionary *data)
 	if (_activeTouches.count == 0) {
 		// ACTION_CANCEL
 		UITouch *touch = touches.anyObject;
-		CGPoint p = [self worldPoint:touch inView:view];
+		CGPoint p = [self worldPointForSurface:[self surfacePoint:touch inView:view]];
 		[self fireOnView:@"release" x:(float)p.x y:(float)p.y];
 	}
 	for (UITouch *touch in touches) {
-		[self finishGestureForTouch:touch x:0 y:0 time:0 allowTap:NO];
+		[self finishGestureForTouch:touch surface:CGPointZero world:CGPointZero allowTap:NO];
 	}
 	if (_activeTouches.count == 0) {
 		[self resetAll];
@@ -480,9 +476,8 @@ static void fireOnSprite(TGSprite *sprite, NSString *event, NSDictionary *data)
 }
 
 - (void)finishGestureForTouch:(UITouch *)touch
-							x:(float)upX
-							y:(float)upY
-						 time:(NSTimeInterval)time
+					  surface:(CGPoint)surface
+						world:(CGPoint)world
 					 allowTap:(BOOL)allowTap
 {
 	TGGesture *g = [self gestureForTouch:touch];
@@ -491,17 +486,17 @@ static void fireOnSprite(TGSprite *sprite, NSString *event, NSDictionary *data)
 	}
 	[_gestures removeObjectIdenticalTo:g];
 	TGSprite *s = g.sprite;
-	upX = [self toSpriteSpaceX:s x:upX];
-	upY = [self toSpriteSpaceY:s y:upY];
 	s.dragged = NO;
 	if (g.dragging) {
 		fireOnSprite(s, @"dragend", [self positionData:s]);
-	} else if (allowTap && time - g.downTime < kTapTimeout
-			&& distanceBetween(upX, upY, g.downX, g.downY) <= [self slopFor:s]) {
-		NSMutableDictionary *data = [self positionData:s];
-		data[@"touchX"] = @(upX);
-		data[@"touchY"] = @(upY);
-		fireOnSprite(s, @"tap", data);
+	} else if (allowTap && touch.timestamp - g.downTime < kTapTimeout) {
+		CGPoint point = [self pointForSprite:s surface:surface world:world];
+		if (distanceBetween((float)point.x, (float)point.y, g.downX, g.downY) <= [self slopFor:s]) {
+			NSMutableDictionary *data = [self positionData:s];
+			data[@"touchX"] = @((float)point.x);
+			data[@"touchY"] = @((float)point.y);
+			fireOnSprite(s, @"tap", data);
+		}
 	}
 	fireOnSprite(s, @"release", [self positionData:s]);
 }

@@ -1128,21 +1128,21 @@ public class Sprite
 	 */
 	public boolean hitTest(float px, float py)
 	{
+		Scene sc = scene;
+		if (screenFixed && sc != null) {
+			return hitTestPoint(sc.worldToScreenX(px), sc.worldToScreenY(py));
+		}
+		return hitTestPoint(px, py);
+	}
+
+	/** Surface pixels for screenFixed, world coordinates for other sprites. */
+	boolean hitTestPoint(float px, float py)
+	{
 		if (!visible || effectiveOpacity() <= 0f || !touchEnabled) {
 			return false;
 		}
-		// Screen-fixed sprites live in surface coordinates; the touch
-		// arrives in world space, so map it back before testing. Parallax
-		// sprites render shifted by the unapplied part of the camera
-		// travel — shift the touch the same way (shake is already absent
-		// from touch mapping).
-		if (screenFixed) {
-			Scene sc = scene;
-			if (sc != null) {
-				px = sc.worldToScreenX(px);
-				py = sc.worldToScreenY(py);
-			}
-		} else if (scrollFactor != 1f) {
+		// Match the part of camera travel omitted by parallax rendering.
+		if (!screenFixed && scrollFactor != 1f) {
 			Scene sc = scene;
 			if (sc != null) {
 				px -= (1f - scrollFactor) * sc.cameraX;
