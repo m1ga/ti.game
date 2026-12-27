@@ -4,7 +4,7 @@
 #import <stdlib.h>
 #import <string.h>
 
-static const NSUInteger kMaxSamples = 240;
+enum { kMaxSamples = 240 };
 static const CFTimeInterval kWindowSeconds = 1.0;
 
 static int compareSamples(const void *left, const void *right)
@@ -20,6 +20,8 @@ static int compareSamples(const void *left, const void *right)
 	NSUInteger _sampleCount;
 	BOOL _windowOpen;
 	CFTimeInterval _windowStart;
+	CFTimeInterval _displayTime;
+	int _renderedIntervals;
 	double _totalCpuMs;
 	double _maxCpuMs;
 	double _totalUpdateMs;
@@ -34,6 +36,8 @@ static int compareSamples(const void *left, const void *right)
 - (void)reset
 {
 	_windowOpen = NO;
+	_displayTime = 0;
+	_renderedIntervals = 0;
 	_sampleCount = 0;
 	_totalCpuMs = 0;
 	_maxCpuMs = 0;
@@ -57,6 +61,11 @@ static int compareSamples(const void *left, const void *right)
 		[self reset];
 		_windowOpen = YES;
 		_windowStart = now;
+	} else if (interval > 0) {
+		// The first frame establishes the baseline. Include gaps in the
+		// display clock even when no drawable was submitted for this tick.
+		_displayTime += interval;
+		if (presented) _renderedIntervals++;
 	}
 	if (_sampleCount < kMaxSamples) {
 		_samples[_sampleCount++] = cpuMs;
@@ -94,12 +103,11 @@ static int compareSamples(const void *left, const void *right)
 
 - (TGFrameStatsSnapshot)closeWindow:(CFTimeInterval)now
 {
-	double elapsed = now - _windowStart;
 	int frames = MAX(1, _measuredFrames);
 
 	TGFrameStatsSnapshot snapshot;
 	memset(&snapshot, 0, sizeof(snapshot));
-	snapshot.fps = (elapsed > 0) ? _measuredFrames / elapsed : 0;
+	snapshot.fps = _displayTime > 0 ? _renderedIntervals / _displayTime : 0;
 	snapshot.averageCpuMs = _totalCpuMs / frames;
 	snapshot.maxCpuMs = _maxCpuMs;
 	snapshot.p95CpuMs = [self percentile95];

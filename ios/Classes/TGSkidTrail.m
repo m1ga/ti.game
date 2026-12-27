@@ -1,13 +1,15 @@
 #import "TGSkidTrail.h"
 #import "TGSpriteBatch.h"
 
-static const int kMaxSegments = 1500;
-static const int kFloats = 6; // x0, y0, x1, y1, halfWidth, alpha
+enum { kMaxSegments = 1500, kFloats = 5 }; // x0, y0, x1, y1, halfWidth
 static const float kFadePerSecond = 0.03f;
 static const float kMinAlpha = 0.02f;
 
 @implementation TGSkidTrail {
 	float _segments[kMaxSegments * kFloats];
+	// All strokes use the same fade clock, including those outside the view.
+	double _initialAlpha[kMaxSegments];
+	double _fade;
 	int _head;  // next write slot
 	int _count;
 }
@@ -21,7 +23,7 @@ static const float kMinAlpha = 0.02f;
 	_segments[i + 2] = x1;
 	_segments[i + 3] = y1;
 	_segments[i + 4] = halfWidth;
-	_segments[i + 5] = alpha;
+	_initialAlpha[_head] = _fade + alpha;
 	_head = (_head + 1) % kMaxSegments;
 	if (_count < kMaxSegments) {
 		_count++;
@@ -35,14 +37,11 @@ static const float kMinAlpha = 0.02f;
 
 - (void)update:(float)dt
 {
-	float fade = kFadePerSecond * dt;
-	int start = (_head - _count + kMaxSegments) % kMaxSegments;
-	for (int k = 0; k < _count; k++) {
-		_segments[((start + k) % kMaxSegments) * kFloats + 5] -= fade;
-	}
+	if (_count == 0) return;
+	_fade += kFadePerSecond * dt;
 	while (_count > 0) {
-		int i = ((_head - _count + kMaxSegments) % kMaxSegments) * kFloats;
-		if (_segments[i + 5] > kMinAlpha) {
+		int slot = (_head - _count + kMaxSegments) % kMaxSegments;
+		if (_initialAlpha[slot] - _fade > kMinAlpha) {
 			break;
 		}
 		_count--;
@@ -50,20 +49,30 @@ static const float kMinAlpha = 0.02f;
 }
 
 - (void)draw:(TGSpriteBatch *)batch whiteTexture:(TGMetalTexture *)whiteTexture
+	viewLeft:(float)left viewTop:(float)top viewRight:(float)right viewBottom:(float)bottom
 {
-	int start = (_head - _count + kMaxSegments) % kMaxSegments;
-	for (int k = 0; k < _count; k++) {
-		int i = ((start + k) % kMaxSegments) * kFloats;
-		[batch drawLine:whiteTexture
-				  fromX:_segments[i] y:_segments[i + 1]
-					toX:_segments[i + 2] y:_segments[i + 3]
-		  halfThickness:_segments[i + 4]
-					  r:0.07f g:0.07f b:0.08f a:_segments[i + 5]];
+	int slot = (_head - _count + kMaxSegments) % kMaxSegments;
+	for (int k = 0; k < _count; k++, slot++) {
+		if (slot == kMaxSegments) slot = 0;
+		int i = slot * kFloats;
+		float x0 = _segments[i], y0 = _segments[i + 1], x1 = _segments[i + 2], y1 = _segments[i + 3];
+		float half = _segments[i + 4];
+		// Test the whole stroke against this pane without removing it from the ring.
+		if ((x0 < left - half && x1 < left - half)
+			|| (x0 > right + half && x1 > right + half)
+			|| (y0 < top - half && y1 < top - half)
+			|| (y0 > bottom + half && y1 > bottom + half)) continue;
+		float alpha = (float)(_initialAlpha[slot] - _fade);
+		if (alpha > 0.0f) {
+			[batch drawLine:whiteTexture fromX:x0 y:y0 toX:x1 y:y1
+				halfThickness:half r:0.07f g:0.07f b:0.08f a:alpha];
+		}
 	}
 }
 
 - (void)clear
 {
+	_fade = 0;
 	_head = 0;
 	_count = 0;
 }

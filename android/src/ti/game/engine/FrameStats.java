@@ -67,6 +67,8 @@ public class FrameStats
 	private int sampleCount;
 	private boolean windowOpen;
 	private long windowStartNanos;
+	private long displayNanos;
+	private int renderedIntervals;
 	private double totalCpuMs;
 	private double maxCpuMs;
 	private double totalUpdateMs;
@@ -78,6 +80,8 @@ public class FrameStats
 	public void reset()
 	{
 		windowOpen = false;
+		displayNanos = 0;
+		renderedIntervals = 0;
 		sampleCount = 0;
 		totalCpuMs = 0;
 		maxCpuMs = 0;
@@ -89,11 +93,9 @@ public class FrameStats
 	}
 
 	/**
-	 * Records one frame. `cpuMs` is the renderer's own cost, measured after
-	 * the maxFps sleep so a frame rate cap never reads as work. The
-	 * interval between consecutive frames against the expected one gives
-	 * the dropped-frame count: in continuous mode eglSwapBuffers blocks on
-	 * vsync, so that interval is the real presentation cadence.
+	 * Renderer time controls when to publish. Display ticks measure cadence,
+	 * independently of how long a particular draw took. The first frame
+	 * after a reset establishes the baseline for the first full interval.
 	 */
 	public void addFrame(double cpuMs, long nowNanos, long intervalNanos, long targetNanos)
 	{
@@ -101,6 +103,9 @@ public class FrameStats
 			reset();
 			windowOpen = true;
 			windowStartNanos = nowNanos;
+		} else if (intervalNanos > 0) {
+			displayNanos += intervalNanos;
+			renderedIntervals++;
 		}
 		if (sampleCount < MAX_SAMPLES) {
 			samples[sampleCount++] = cpuMs;
@@ -130,10 +135,9 @@ public class FrameStats
 	/** Averages the window, starts a new one, and returns the numbers. */
 	public Snapshot closeWindow(long nowNanos)
 	{
-		double elapsed = (nowNanos - windowStartNanos) / 1_000_000_000.0;
 		int frames = Math.max(1, measuredFrames);
 
-		snapshot.fps = (elapsed > 0) ? measuredFrames / elapsed : 0;
+		snapshot.fps = displayNanos > 0 ? renderedIntervals * 1_000_000_000.0 / displayNanos : 0;
 		snapshot.averageCpuMs = totalCpuMs / frames;
 		snapshot.maxCpuMs = maxCpuMs;
 		snapshot.p95CpuMs = percentile95();

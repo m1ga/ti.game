@@ -7,6 +7,12 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = {
+    'android/os/Process.java': """
+package android.os;
+public class Process {
+    public static final int THREAD_PRIORITY_DISPLAY = -4;
+}
+""",
     'android/os/HandlerThread.java': """
 package android.os;
 import java.util.concurrent.*;
@@ -17,7 +23,7 @@ public class HandlerThread {
         t.setDaemon(true);
         return t;
     });
-    public HandlerThread(String name) { current = this; }
+    public HandlerThread(String name, int priority) { current = this; }
     public void start() {}
     public HandlerThread getLooper() { return this; }
     public void post(Runnable r) { loop.execute(r); }
@@ -68,7 +74,9 @@ public class GLSurfaceView {
 package ti.game.engine;
 public class SceneRenderer {
     public int fps;
+    public long requested;
     public int getMaxFps() { return fps; }
+    public void setFrameTimeNanos(long now) { requested = now; }
 }
 """,
     'ti/game/FrameTest.java': """
@@ -101,6 +109,25 @@ public class FrameTest {
                 scheduler.setAttached(false);
                 HandlerThread.current.checkStopped();
             }
+        }
+        // Slightly fast phone panels must not accumulate an entire extra tick.
+        // The requested time must stay on the display clock, even on capped frames.
+        for (int cap : new int[]{60, 30}) {
+            renderer.fps = cap;
+            scheduler.setAttached(true);
+            surface.frames = 0;
+            long expectedTime = 0;
+            for (int n = 0; n < 3600; n++) {
+                long timestamp = 1_000_000_000L + n * 16_654_200L + (n % 3 - 1) * 12_000L;
+                // A short excursion cannot throw the cap off phase for later ticks.
+                if (n % 900 >= 100 && n % 900 < 120) timestamp -= 250_000L;
+                tick(timestamp);
+                if (n % (60 / cap) == 0) expectedTime = timestamp;
+                assert surface.frames == n * cap / 60 + 1 : "cadence drift at " + n;
+                assert renderer.requested == expectedTime : "wrong time at " + n;
+            }
+            scheduler.setAttached(false);
+            HandlerThread.current.checkStopped();
         }
         surface.frames = 0;
         renderer.fps = 10;

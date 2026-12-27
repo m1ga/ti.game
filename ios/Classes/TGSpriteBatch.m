@@ -48,7 +48,8 @@ NSString *TGBlendModeName(TGBlendMode mode)
 
 static const int kMaxQuads = 1000;
 static const int kFloatsPerVertex = 8; // x, y, u, v, r, g, b, a
-static const int kVerticesPerQuad = 6; // two triangles
+static const int kVerticesPerQuad = 4;
+static const int kIndicesPerQuad = 6;
 
 static inline float snapToPixel(TGSprite *s, float value, float origin, float screenScale)
 {
@@ -61,6 +62,7 @@ static inline float snapToPixel(TGSprite *s, float value, float origin, float sc
 
 @implementation TGSpriteBatch {
 	float *_vertices;
+	id<MTLBuffer> _indices;
 	int _quadCount;
 	TGMetalTexture *_currentTexture;
 	TGBlendMode _blendMode;
@@ -125,6 +127,20 @@ static inline float snapToPixel(TGSprite *s, float value, float origin, float sc
 {
 	if (self = [super init]) {
 		_vertices = malloc(sizeof(float) * kMaxQuads * kVerticesPerQuad * kFloatsPerVertex);
+		// Immutable after initialization. All in-flight slots can share the
+		// same diagonal without duplicating two vertices per quad.
+		_indices = [context.device newBufferWithLength:kMaxQuads * kIndicesPerQuad * sizeof(uint16_t)
+			options:MTLResourceStorageModeShared];
+		if (!_vertices || !_indices) return nil;
+		uint16_t *index = _indices.contents;
+		for (int i = 0; i < kMaxQuads * kVerticesPerQuad; i += kVerticesPerQuad) {
+			*index++ = i;
+			*index++ = i + 1;
+			*index++ = i + 2;
+			*index++ = i + 1;
+			*index++ = i + 3;
+			*index++ = i + 2;
+		}
 		_context = context;
 		for (int i = 0; i < 3; i++) _buffers[i] = [NSMutableArray array];
 		_glowMasks = [[TGGlowMaskCache alloc] initWithContext:context];
@@ -220,14 +236,19 @@ static inline float snapToPixel(TGSprite *s, float value, float origin, float sc
 	_pixelOriginX = originX;
 	_pixelOriginY = originY;
 	_pixelScale = MAX(0.0001f, screenScale);
-	_cameraTravelX = travelX;
-	_cameraTravelY = travelY;
+	[self setCameraTravelX:travelX y:travelY];
 	_quadCount = 0;
 	_currentTexture = nil;
 	_silhouette = NO;
 	_blendMode = TGBlendModeNormal;
 	_drawCalls = 0;
 	_textureSwitches = 0;
+}
+
+- (void)setCameraTravelX:(float)x y:(float)y
+{
+	_cameraTravelX = x;
+	_cameraTravelY = y;
 }
 
 - (void)setBlendMode:(TGBlendMode)mode
@@ -621,9 +642,7 @@ static inline float *putVertex(float *v, float x, float y, float u, float uv,
 	v = putVertex(v, x0, y0, u0, v0, r, g, b, top);
 	v = putVertex(v, x1, y1, u1, v1, r, g, b, rightTop);
 	v = putVertex(v, x2, y2, u2, v2, r, g, b, bottom);
-	v = putVertex(v, x1, y1, u1, v1, r, g, b, rightTop);
-	v = putVertex(v, x3, y3, u3, v3, r, g, b, rightBottom);
-	putVertex(v, x2, y2, u2, v2, r, g, b, bottom);
+	putVertex(v, x3, y3, u3, v3, r, g, b, rightBottom);
 	_quadCount++;
 }
 
@@ -676,7 +695,8 @@ static inline float *putVertex(float *v, float x, float y, float u, float uv,
 	[_encoder setVertexBytes:_screenSpace ? _screenProjection : _projection length:16 * sizeof(float) atIndex:1];
 	[_encoder setFragmentTexture:_currentTexture.texture atIndex:0];
 	[_encoder setFragmentSamplerState:_currentTexture.sampler atIndex:0];
-	[_encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:vertexCount];
+	[_encoder drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:_quadCount * kIndicesPerQuad
+		indexType:MTLIndexTypeUInt16 indexBuffer:_indices indexBufferOffset:0];
 	_drawCalls++;
 	_quadCount = 0;
 }

@@ -1181,11 +1181,11 @@ The compact line shows `FPS`, `MS` and `DC`. Expanded:
 
 | Label | Meaning |
 |---|---|
-| `FPS` | Frames recorded by the renderer in the last measurement window; a Metal submission does not confirm physical presentation |
+| `FPS` | Frames per second over complete display intervals in the measurement window. Counts render work submitted by the engine. Physical presentation can differ on both platforms |
 | `MS` | Average engine time per frame (tick + draw; a `maxFps` cap is not counted) |
 | `P95` | 95th percentile of that per-frame time |
 | `MAX` | Worst single frame in the window |
-| `DROP` | Dropped frames — presentation intervals longer than one refresh |
+| `DROP` | Estimated missed render intervals based on the display clock and effective frame rate. The compositor can also skip a submitted frame |
 | `SPRITES` | Sprites drawn / sprites in the scene |
 | `EMITTERS` | Emitters in the scene |
 | `PARTICLES` | Live particles across all emitters |
@@ -1221,6 +1221,14 @@ Payload: `fps`, `averageCpuMs`, `p95CpuMs`, `maxCpuMs`, `averageUpdateMs`,
 Telemetry is opt-in: with the HUD off and no `performance` listener attached,
 the renderer skips telemetry timing and HUD drawing. The frame loop still
 reads its simulation clock. `particles.js` and `camera.js` enable the HUD.
+
+Android advances simulation using the display tick from `Choreographer`.
+Apple uses `CADisplayLink.targetTimestamp`. A late wake-up on the render
+thread does not by itself change the simulation step. After a pause the
+first tick establishes a new baseline. During play, a gap advances the
+scene by at most 100 ms before applying `timeScale`. The FPS counter uses
+the full elapsed display interval, including missed ticks. For example,
+61 consecutive frames span 60 intervals at 60 Hz.
 
 ## Learn from the examples
 
@@ -2074,7 +2082,7 @@ android/src/ti/game/
     ├── SpriteSheet.java     Texture + UV frame table
     ├── Animation.java       Frame indices + fps + loop
     ├── SceneRenderer.java   GLSurfaceView.Renderer — the game loop
-    ├── SpriteBatch.java     ES 2.0 batcher, one draw call per texture
+    ├── SpriteBatch.java     ES 2.0 indexed quads, one draw call per compatible texture batch
     ├── GlowMaskCache.java   Offscreen Gaussian-blurred glow masks, cached per silhouette
     ├── ScreenOverlay.java   Screen-space pass: surface-pixel projection
     ├── DebugHud.java        On-screen performance HUD
