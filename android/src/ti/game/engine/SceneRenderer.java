@@ -37,6 +37,10 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 	private final float[] projection = new float[16];
 	private final float[] screenProjection = new float[16]; // screenFixed sprites
 
+	// Android's NATIVE_WINDOW_TIMESTAMP_AUTO restores automatic timestamps
+	// on a surface that previously received an explicit presentation time.
+	private static final long AUTO_TIMESTAMP = Long.MIN_VALUE;
+	private boolean dragTimestamp;
 	private EGLDisplay display;
 	private EGLSurface surface;
 	private long lastFrameNanos = 0;
@@ -299,6 +303,7 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 		int nextRope = 0;
 		int nextLayer = 0;
 		int visibleSprites = 0;
+		boolean dragging = false;
 		for (Sprite s : sprites) {
 			while (nextLayer < layers.size() && layers.get(nextLayer).zIndex <= s.zIndex) {
 				layers.get(nextLayer++).draw(batch, left, top, right, bottom);
@@ -315,6 +320,7 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 			}
 			if (inView(s, left, top, right, bottom)) {
 				visibleSprites++;
+				dragging |= s.dragged;
 				batch.draw(s);
 			}
 		}
@@ -384,10 +390,13 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 			batch.end();
 		}
 
-		// Mark this frame ready for the earliest presentation. With automatic
-		// timestamps Android may keep showing older poses after a missed vsync.
-		if (surface != null) {
-			EGLExt.eglPresentationTimeANDROID(display, surface, now);
+		// Prefer the latest pose during a drag. Otherwise let Android pace
+		// the queue so that a late frame does not displace its predecessor.
+		if (surface != null && (dragging || dragTimestamp)) {
+			long timestamp = dragging ? now : AUTO_TIMESTAMP;
+			if (EGLExt.eglPresentationTimeANDROID(display, surface, timestamp)) {
+				dragTimestamp = dragging;
+			}
 		}
 
 		if (measuring) {
