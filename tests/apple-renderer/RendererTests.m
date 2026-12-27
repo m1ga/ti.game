@@ -130,6 +130,7 @@
 @implementation DisplayTick
 @end
 @interface TGMetalView (SchedulingTests)
+- (CFTimeInterval)presentationTimeForLink:(CADisplayLink *)link;
 - (void)tick:(CADisplayLink *)link;
 @end
 static void *NativeIvar(id object, const char *name)
@@ -703,6 +704,29 @@ static void *NativeIvar(id object, const char *name)
 					  @"1000 tiny flushes must not retain 192 MB of full-size buffers");
 	[self pixelX:4 y:4 r:255 g:0 b:0];
 	[self pixelX:48 y:48 r:0 g:255 b:0];
+}
+
+- (void)testCappedPresentationUsesAtMostTwoRefreshes
+{
+	TGSceneRenderer *renderer = [[TGSceneRenderer alloc] initWithScene:[TGScene new] viewProxy:nil];
+	TGMetalView *view = [[TGMetalView alloc] initWithFrame:CGRectMake(0, 0, 64, 64) renderer:renderer];
+	DisplayTick *tick = [self tickAt:1];
+	CADisplayLink *link = (CADisplayLink *)tick;
+	int *cap = NativeIvar(view, "_appliedMaxFps");
+	tick.targetTimestamp = 1 + 1.0 / 30;
+	XCTAssertEqual([view presentationTimeForLink:link], 0); // automatic
+	*cap = 30;
+	XCTAssertEqualWithAccuracy([view presentationTimeForLink:link], tick.targetTimestamp, 1e-9);
+	*cap = 15;
+	tick.targetTimestamp = 1 + 1.0 / 15;
+	XCTAssertEqualWithAccuracy([view presentationTimeForLink:link], 1 + 2.0 / 60, 1e-9);
+	*cap = 60;
+	tick.targetTimestamp = 1 + 1.0 / 60;
+	XCTAssertEqual([view presentationTimeForLink:link], 0); // full rate
+	tick.duration = 1.0 / 120;
+	XCTAssertEqualWithAccuracy([view presentationTimeForLink:link], tick.targetTimestamp, 1e-9);
+	tick.duration = 0;
+	XCTAssertEqual([view presentationTimeForLink:link], 0);
 }
 
 - (void)testDrawableFollowsDisplayScaleOnLayout
