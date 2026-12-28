@@ -25,6 +25,7 @@
 {
 	TGSceneRenderer *_renderer;
 	TGMetalContext *_context;
+	CAMetalLayer *_metalLayer;
 	id<MTLCommandQueue> _queue;
 	NSThread *_renderThread;
 	NSCondition *_threadCondition;
@@ -56,6 +57,7 @@
 		}
 		_renderer = renderer;
 		CAMetalLayer *layer = (CAMetalLayer *)self.layer;
+		_metalLayer = layer; // UIView.layer is main-thread only.
 		layer.device = _context.device;
 		layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
 		layer.framebufferOnly = YES;
@@ -223,6 +225,21 @@
 	[_threadCondition broadcast];
 	[_threadCondition unlock];
 }
+// A fast frame at a reduced cadence can arrive one refresh early. Give
+// Metal a consistent target up to two refreshes after the display tick.
+- (CFTimeInterval)presentationTimeForLink:(CADisplayLink *)link
+{
+	if (_appliedMaxFps <= 0)
+		return 0;
+	CFTimeInterval refresh = link.duration;
+	CFTimeInterval start = link.timestamp, target = link.targetTimestamp;
+	// Round to the nearest refresh so small timing errors at full rate
+	// don't switch the view away from automatic presentation.
+	if (refresh > 0 && target - start > 1.5 * refresh)
+		return MIN(target, start + 2 * refresh);
+	return 0;
+}
+
 - (void)tick:(CADisplayLink *)link
 {
 	if (!atomic_load(&_running) || atomic_load(&_paused) || !atomic_load(&_appActive))
@@ -261,7 +278,7 @@
 	{
 		BOOL measuring = [_renderer isMeasuring];
 		CFTimeInterval start = measuring ? CACurrentMediaTime() : 0;
-		id<CAMetalDrawable> drawable = [(CAMetalLayer *)self.layer nextDrawable];
+		id<CAMetalDrawable> drawable = [_metalLayer nextDrawable];
 		id<MTLCommandBuffer> command = drawable ? [_queue commandBuffer] : nil;
 		CFTimeInterval acquired = measuring ? CACurrentMediaTime() : 0;
 		BOOL encoded = NO;
@@ -300,7 +317,11 @@
 			  dispatch_semaphore_signal(slot);
 			  dispatch_group_leave(pending);
 			}];
-			[command presentDrawable:drawable];
+			CFTimeInterval when = [self presentationTimeForLink:link];
+			if (when > 0)
+				[command presentDrawable:drawable atTime:when];
+			else
+				[command presentDrawable:drawable];
 			[command commit];
 			_nextSlot = (_nextSlot + 1) % 3;
 		}
