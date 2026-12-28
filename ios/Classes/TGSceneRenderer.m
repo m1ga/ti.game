@@ -60,6 +60,7 @@ static void orthoM(float *m, float left, float right, float bottom, float top,
 		TGMetalContext *context = [TGMetalContext sharedContext];
 		if (!context) return nil;
 		_batch = [[TGSpriteBatch alloc] initWithContext:context];
+		if (!_batch) return nil;
 		_textures = [[TGTextureManager alloc] initWithContext:context];
 		_postEffect = [[TGPostEffect alloc] initWithContext:context];
 		_overlay = [[TGScreenOverlay alloc] init];
@@ -77,8 +78,7 @@ static void orthoM(float *m, float left, float right, float bottom, float top,
 
 - (void)surfaceCreated
 {
-	_lastFrameTime = 0;
-	[_stats reset];
+	[self resetClock];
 }
 
 - (void)surfaceChangedWithWidth:(int)width height:(int)height
@@ -107,6 +107,20 @@ static BOOL TGIsLightSource(TGBlendMode mode)
 	return mode == TGBlendModeLight || mode == TGBlendModeLightAccent;
 }
 
+- (BOOL)light:(TGSprite *)s inViewLeft:(float)left top:(float)top right:(float)right bottom:(float)bottom
+{
+	// Mask selection precedes beginWorld. The last pass can be a HUD or
+	// another camera with a different scroll offset and wrapping reference.
+	if (s.scrollFactor != 1.0f) {
+		[_batch setCameraTravelX:_scene.cameraX + _scene.shakeOffsetX y:_scene.cameraY + _scene.shakeOffsetY];
+	}
+	if (s.wrapWorldX) {
+		[_batch setWorldWrapX:_scene.worldWrapXEnabled minX:_scene.worldWrapMinX
+					 maxX:_scene.worldWrapMaxX referenceX:left + (right - left) * 0.5f];
+	}
+	return [self sprite:s inViewLeft:left top:top right:right bottom:bottom];
+}
+
 - (void)beginWorld:(float)left top:(float)top scale:(float)scale width:(float)visibleW
 {
 	[_batch begin:_projection screenProjection:_screenProjection
@@ -120,6 +134,16 @@ static BOOL TGIsLightSource(TGBlendMode mode)
 - (void)resetClock
 {
 	_lastFrameTime = 0;
+	[_stats reset];
+}
+
+- (float)stepTimeAt:(CFTimeInterval)time
+{
+	// A duplicate or stale callback cannot move the simulation clock back.
+	if (time <= _lastFrameTime) return 0;
+	CFTimeInterval dt = _lastFrameTime ? time - _lastFrameTime : 0;
+	_lastFrameTime = time;
+	return (float)MIN(dt, 0.1);
 }
 
 - (BOOL)drawFrame:(CFTimeInterval)frameTime commandBuffer:(id<MTLCommandBuffer>)command
@@ -132,12 +156,7 @@ static BOOL TGIsLightSource(TGBlendMode mode)
 	[_batch beginFrameWithEncoder:nil slot:slot];
 	[_batch buildGlowMasksWithCommandBuffer:command];
 	_batch.lightMask = nil;
-	float dt = (_lastFrameTime == 0) ? 0.0f : (float)(frameTime - _lastFrameTime);
-	_lastFrameTime = frameTime;
-	// Clamp so a paused/debugged app doesn't fast-forward animations
-	if (dt > 0.1f) {
-		dt = 0.1f;
-	}
+	float dt = [self stepTimeAt:frameTime];
 
 	// One atomic read decides whether this frame is measured at all.
 	// Everything below that reads a clock sits behind it.
@@ -187,7 +206,7 @@ static BOOL TGIsLightSource(TGBlendMode mode)
 	BOOL hasLight = NO;
 	for (TGSprite *s in sprites) {
 		[self ensureSheetLoadedOnce:s.sheet];
-		if (!hasLight && TGIsLightSource(s.blendMode) && [self sprite:s inViewLeft:left top:top right:right bottom:bottom]) {
+		if (!hasLight && TGIsLightSource(s.blendMode) && [self light:s inViewLeft:left top:top right:right bottom:bottom]) {
 			hasLight = YES;
 		}
 	}
@@ -268,7 +287,7 @@ static BOOL TGIsLightSource(TGBlendMode mode)
 			[layers[nextLayer++] draw:_batch viewLeft:left viewTop:top viewRight:right viewBottom:bottom];
 		}
 		if (!trailDrawn && s.zIndex > 0) {
-			[self drawSkidTrail];
+			[self drawSkidTrailLeft:left top:top right:right bottom:bottom];
 			trailDrawn = YES;
 		}
 		while (nextEmitter < emitters.count && emitters[nextEmitter].zIndex < s.zIndex) {
@@ -283,7 +302,7 @@ static BOOL TGIsLightSource(TGBlendMode mode)
 		}
 	}
 	if (!trailDrawn) {
-		[self drawSkidTrail];
+		[self drawSkidTrailLeft:left top:top right:right bottom:bottom];
 	}
 	while (nextEmitter < emitters.count) {
 		[emitters[nextEmitter++] draw:_batch];
@@ -456,11 +475,12 @@ static BOOL TGIsLightSource(TGBlendMode mode)
 	return x + r >= left && x - r <= right && y + r >= top && y - r <= bottom;
 }
 
-- (void)drawSkidTrail
+- (void)drawSkidTrailLeft:(float)left top:(float)top right:(float)right bottom:(float)bottom
 {
 	if (![_scene.skidTrail isEmpty]) {
 		[_batch setScreenSpace:NO];
-		[_scene.skidTrail draw:_batch whiteTexture:[_textures whiteTexture]];
+		[_scene.skidTrail draw:_batch whiteTexture:[_textures whiteTexture]
+			viewLeft:left viewTop:top viewRight:right viewBottom:bottom];
 	}
 }
 

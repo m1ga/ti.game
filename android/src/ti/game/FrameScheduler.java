@@ -54,10 +54,11 @@ final class FrameScheduler
 	// attachment's callback, even if the old thread is still winding down.
 	private final class Ticker implements Choreographer.FrameCallback
 	{
-		private final HandlerThread thread = new HandlerThread("TiGameVsync");
+		private final HandlerThread thread = new HandlerThread("TiGameVsync", android.os.Process.THREAD_PRIORITY_DISPLAY);
 		private final Handler handler;
 		private Choreographer clock;
 		private int lastFps;
+		private long previousFrame;
 		private long nextFrame;
 
 		Ticker()
@@ -102,11 +103,16 @@ final class FrameScheduler
 					return;
 				}
 				long period = 1_000_000_000L / fps;
-				if (nextFrame == 0 || now - nextFrame >= period) {
+				// Match near-integer ratios within 0.25% of a real display interval.
+				// Compare actual ticks so jitter cannot leave a permanent phase
+				// error (60 fps on a 60.045 Hz panel would skip every ~22 s).
+				if (nextFrame == 0 || now - nextFrame >= period || Math.abs(now - previousFrame - period) <= period / 400) {
 					nextFrame = now;
 				}
 				nextFrame += period;
+				previousFrame = now;
 			}
+			renderer.setFrameTimeNanos(now);
 			surface.requestRender();
 		}
 	}

@@ -335,7 +335,7 @@
 	if (@available(iOS 15.0, *))
 	{
 		_displayLink.preferredFrameRateRange =
-			maxFps > 0 ? CAFrameRateRangeMake(10, maxFps, maxFps) : CAFrameRateRangeDefault;
+			maxFps > 0 ? CAFrameRateRangeMake(MIN(10, maxFps), maxFps, maxFps) : CAFrameRateRangeDefault;
 	}
 	else
 	{

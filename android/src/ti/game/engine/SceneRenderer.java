@@ -43,6 +43,7 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 	private boolean dragTimestamp;
 	private EGLDisplay display;
 	private EGLSurface surface;
+	private volatile long frameTimeNanos;
 	private long lastFrameNanos = 0;
 	private float effectTime = 0f; // drives the glitch animation
 	private boolean wasMeasuring = false;
@@ -78,6 +79,20 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 	public int getMaxFps()
 	{
 		return maxFps;
+	}
+
+	/** Choreographer thread. Multiple pending requests collapse to the latest display tick. */
+	public void setFrameTimeNanos(long time)
+	{
+		frameTimeNanos = time;
+	}
+
+	/** Called only while the GL thread is paused. */
+	public void resetClock()
+	{
+		frameTimeNanos = 0;
+		lastFrameNanos = 0;
+		stats.reset();
 	}
 
 	/** Display refresh rate in Hz — the baseline the dropped-frame count is
@@ -168,6 +183,20 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 		return mode == SpriteBatch.BLEND_LIGHT || mode == SpriteBatch.BLEND_LIGHT_ACCENT;
 	}
 
+	private boolean lightInView(Sprite s, float left, float top, float right, float bottom)
+	{
+		// This test precedes beginWorld(). The last pass may have been a HUD,
+		// a different camera, or the previous frame's position.
+		if (s.scrollFactor != 1f) {
+			batch.setCameraTravel(scene.cameraX + scene.shakeOffsetX, scene.cameraY + scene.shakeOffsetY);
+		}
+		if (s.wrapWorldX) {
+			batch.setWorldWrapX(scene.worldWrapXEnabled, scene.worldWrapMinX,
+				scene.worldWrapMaxX, left + (right - left) * 0.5f);
+		}
+		return inView(s, left, top, right, bottom);
+	}
+
 	private void beginWorld(float left, float top, float scale, float visibleW)
 	{
 		batch.begin(projection, screenProjection, left, top, scale,
@@ -180,9 +209,12 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 	public void onDrawFrame(GL10 unused)
 	{
 		long now = System.nanoTime();
-		long intervalNanos = (lastFrameNanos == 0) ? 0L : now - lastFrameNanos;
-		float dt = (lastFrameNanos == 0) ? 0f : intervalNanos / 1_000_000_000f;
-		lastFrameNanos = now;
+		// Only the display tick advances simulation. A late GL wakeup
+		// must not speed up this frame and slow down the next one.
+		long frameTime = Math.max(lastFrameNanos, frameTimeNanos);
+		long intervalNanos = lastFrameNanos == 0 ? 0L : frameTime - lastFrameNanos;
+		float dt = intervalNanos / 1_000_000_000f;
+		lastFrameNanos = frameTime;
 		// Clamp so a paused/debugged app doesn't fast-forward animations
 		if (dt > 0.1f) {
 			dt = 0.1f;
@@ -247,7 +279,7 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 		boolean hasLight = false;
 		for (Sprite s : sprites) {
 			ensureSheetLoaded(s.sheet);
-			if (!hasLight && isLightSource(s.blendMode) && inView(s, left, top, right, bottom)) {
+			if (!hasLight && isLightSource(s.blendMode) && lightInView(s, left, top, right, bottom)) {
 				hasLight = true;
 			}
 		}
@@ -309,7 +341,7 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 				layers.get(nextLayer++).draw(batch, left, top, right, bottom);
 			}
 			if (!trailDrawn && s.zIndex > 0) {
-				drawSkidTrail();
+				drawSkidTrail(left, top, right, bottom);
 				trailDrawn = true;
 			}
 			while (nextEmitter < emitters.size() && emitters.get(nextEmitter).zIndex < s.zIndex) {
@@ -325,7 +357,7 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 			}
 		}
 		if (!trailDrawn) {
-			drawSkidTrail();
+			drawSkidTrail(left, top, right, bottom);
 		}
 		while (nextEmitter < emitters.size()) {
 			emitters.get(nextEmitter++).draw(batch);
@@ -410,14 +442,14 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 		}
 	}
 
-	/** Expected frame interval: the cap if one is set, else the display's. */
+	/** A requested cap above the panel rate cannot create extra refreshes. */
 	private long targetFrameNanos()
 	{
 		int fps = maxFps;
-		if (fps > 0) {
+		float hz = displayRefreshRate;
+		if (fps > 0 && (hz <= 1f || fps < hz)) {
 			return 1_000_000_000L / fps;
 		}
-		float hz = displayRefreshRate;
 		return (hz > 1f) ? (long) (1_000_000_000f / hz) : 1_000_000_000L / 60L;
 	}
 
@@ -465,11 +497,11 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 		}
 	}
 
-	private void drawSkidTrail()
+	private void drawSkidTrail(float left, float top, float right, float bottom)
 	{
 		if (!scene.skidTrail.isEmpty()) {
 			batch.setScreenSpace(false);
-			scene.skidTrail.draw(batch, textures.whiteTexture());
+			scene.skidTrail.draw(batch, textures.whiteTexture(), left, top, right, bottom);
 		}
 	}
 

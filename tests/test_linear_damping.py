@@ -37,6 +37,7 @@ public class DampingCheck {
  float frameAccelX,frameAccelY,frameDeltaX,frameDeltaY,wrapShift,wrapX,flashRemaining;
  boolean screenFixed,carMode,skidMarks,drifting,wrapWorldX; int wallSide; float driveX,driveY,driveTolerance;
  Scene scene; Path path; SpriteEventListener eventListener; float[] pathOut=new float[3];
+ boolean playing;
  void updateAnimation(float dt){} void updateTweens(float dt){} void updateIdle(float dt){}
  void emitSkidMarks(float a,float b,float c,float d,float e,float f){}
  UPDATE

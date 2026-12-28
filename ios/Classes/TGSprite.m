@@ -457,6 +457,9 @@ static const NSTimeInterval TGImpactTimeEpsilon = 1e-9;
 /** Scene calls this after solid resolution, when blocked motion is known. */
 - (void)finishDamping
 {
+	if (self.linearDamping <= 0.0f) {
+		return;
+	}
 	float vx = self.velocityX;
 	float vy = self.velocityY;
 	// Rect walls retain inward velocity for held-button movement. It is
@@ -466,7 +469,7 @@ static const NSTimeInterval TGImpactTimeEpsilon = 1e-9;
 		vx = 0.0f;
 	}
 	float speed2 = vx * vx + vy * vy;
-	if (self.linearDamping <= 0.0f || speed2 >= 16.0f) {
+	if (speed2 >= 16.0f) {
 		return;
 	}
 	float work = vx * _driveX + vy * _driveY;

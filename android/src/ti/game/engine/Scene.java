@@ -1561,8 +1561,6 @@ public class Scene
 		}
 		applyAttachments(list);
 		normalizeWrappedSprites(list);
-		// Attachments and wrap normalization teleport sprites: index again
-		broadphase.rebuild(tagged, worldWrapWidth());
 		checkCollisions(list);
 		if (dt > 0 && track != null) {
 			synchronized (lock) {
@@ -3213,12 +3211,19 @@ public class Scene
 	 */
 	private void checkCollisions(List<Sprite> list)
 	{
+		boolean indexed = false;
 		for (Sprite s : list) {
 			Set<String> groups = s.collidesWith;
 			if (groups == null || groups.isEmpty() || !s.visible) {
 				// hidden or de-configured mid-contact: everything separates
 				endAllCollisions(s);
 				continue;
+			}
+			// Attachments and wrapping can teleport sprites after resolution.
+			// Reindex only when a visible sprite actually needs a contact query.
+			if (!indexed) {
+				broadphase.rebuild(tagged, worldWrapWidth());
+				indexed = true;
 			}
 			List<Sprite> near = s.swept ? broadphase.querySwept(s) : broadphase.queryShape(s);
 			for (int i = 0, n = near.size(); i < n; i++) {

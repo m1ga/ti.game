@@ -124,6 +124,7 @@ public final class TiGameView extends TiUIView implements TiLifecycle.OnLifecycl
 			protected void onAttachedToWindow()
 			{
 				super.onAttachedToWindow();
+				updateDisplayRefreshRate();
 				frames.setAttached(true);
 				visible = isShown() && getWindowVisibility() == VISIBLE;
 				updateWindowRate();
@@ -301,6 +302,7 @@ public final class TiGameView extends TiUIView implements TiLifecycle.OnLifecycl
 		} else {
 			frames.setPaused(true);
 			glView.onPause();
+			renderer.resetClock();
 		}
 	}
 

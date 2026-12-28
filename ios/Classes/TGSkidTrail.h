@@ -22,7 +22,8 @@
 /** Ages all segments and drops fully faded ones from the tail. */
 - (void)update:(float)dt;
 
-- (void)draw:(TGSpriteBatch *)batch whiteTexture:(TGMetalTexture *)whiteTexture;
+- (void)draw:(TGSpriteBatch *)batch whiteTexture:(TGMetalTexture *)whiteTexture
+	viewLeft:(float)left viewTop:(float)top viewRight:(float)right viewBottom:(float)bottom;
 - (void)clear;
 
 @end

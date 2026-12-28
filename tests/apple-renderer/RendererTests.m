@@ -8,6 +8,7 @@
 #import "TGScene.h"
 #import "TGSceneRenderer.h"
 #import "TGScreenOverlay.h"
+#import "TGSkidTrail.h"
 #import "TGSprite.h"
 #import "TGSpriteBatch.h"
 #import "TGTextSprite.h"
@@ -137,6 +138,9 @@
 @interface TGMetalView (SchedulingTests)
 - (void)tick:(CADisplayLink *)link;
 @end
+@interface TGSceneRenderer (SchedulingTests)
+- (float)stepTimeAt:(CFTimeInterval)time;
+@end
 static void *NativeIvar(id object, const char *name)
 {
 	return (uint8_t *)(__bridge void *)object +
@@ -193,13 +197,15 @@ static void *NativeIvar(id object, const char *name)
 - (void)begin
 {
 	_command = [_queue commandBuffer];
+	[_batch beginFrameWithEncoder:nil slot:0];
+	[_batch buildGlowMasksWithCommandBuffer:_command];
 	MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
 	pass.colorAttachments[0].texture = _target;
 	pass.colorAttachments[0].loadAction = MTLLoadActionClear;
 	pass.colorAttachments[0].storeAction = MTLStoreActionStore;
 	pass.colorAttachments[0].clearColor = MTLClearColorMake(.2, .4, .6, 1);
 	_encoder = [_command renderCommandEncoderWithDescriptor:pass];
-	[_batch beginFrameWithEncoder:_encoder slot:0];
+	[_batch setRenderEncoder:_encoder];
 	[_batch begin:_overlay.projection
 		screenProjection:_overlay.projection
 				 originX:0
@@ -310,6 +316,46 @@ static void *NativeIvar(id object, const char *name)
 		[self pixelX:4 y:60 r:0 g:0 b:frame == 0 || frame == 2 || frame == 4 ? 255 : 0];
 	}
 }
+- (void)testLightCullingUsesCurrentCamera
+{
+	TGScene *scene = [TGScene new];
+	TGSceneRenderer *renderer = [[TGSceneRenderer alloc] initWithScene:scene viewProxy:nil];
+	[renderer surfaceCreated];
+	[renderer surfaceChangedWithWidth:64 height:64];
+	ImageLoader *loader = [self loader];
+	TGSpriteSheet *sheet = [self sheet:loader];
+	TGSprite *light = [TGSprite new], *body = [TGSprite new];
+	for (TGSprite *s in @[light, body]) {
+		s.sheet = sheet;
+		s.x = s.y = 32;
+		s.scaleX = s.scaleY = 32;
+		s.scrollFactor = 0;
+		[scene add:s];
+	}
+	light.blendMode = TGBlendModeLight;
+	body.blendMode = TGBlendModeLit;
+	body.tintR = body.tintG = body.tintB = 0;
+	body.zIndex = 1;
+	for (int i = 0; i < 4; i++) {
+		// Parallax, then a wrapped world. Neither may lose light on a jump.
+		scene.cameraX = i % 2 ? 256 : 0;
+		if (i == 3) {
+			light.scrollFactor = body.scrollFactor = 1;
+			light.wrapWorldX = body.wrapWorldX = YES;
+			scene.worldWrapMinX = 0;
+			scene.worldWrapMaxX = 256;
+			scene.worldWrapXEnabled = YES;
+		}
+		_command = [_queue commandBuffer];
+		XCTAssertTrue([renderer drawFrame:1 + i / 60.0 commandBuffer:_command target:_target slot:0]);
+		[_command commit];
+		[_command waitUntilCompleted];
+		XCTAssertEqual(_command.status, MTLCommandBufferStatusCompleted);
+		[self readPixels];
+		[self pixelX:4 y:4 r:255 g:0 b:0];
+	}
+}
+
 - (void)testTopLeftGeometryAndBlendModes
 {
 	const int expected[4][3] = {{153, 51, 76}, {179, 102, 153}, {51, 51, 76}, {153, 102, 153}};
@@ -406,6 +452,34 @@ static void *NativeIvar(id object, const char *name)
 	[self finish];
 	[self pixelX:4 y:4 r:255 g:0 b:0];
 }
+- (void)testSkidMarksAreCulledPerCamera
+{
+	TGSkidTrail *trail = [TGSkidTrail new];
+	[trail addFromX:-10 y:30 toX:80 y:30 halfWidth:2 alpha:1];
+	[trail addFromX:-1 y:0 toX:-1 y:60 halfWidth:3 alpha:1];
+	[self begin];
+	[trail draw:_batch whiteTexture:[_textures whiteTexture] viewLeft:100 viewTop:0 viewRight:164 viewBottom:64];
+	[self finish];
+	XCTAssertEqual(_batch.drawCalls, 0);
+	[self begin];
+	[trail draw:_batch whiteTexture:[_textures whiteTexture] viewLeft:0 viewTop:0 viewRight:64 viewBottom:64];
+	[self finish];
+	[self pixelX:32 y:30 r:18 g:18 b:20];
+	[self pixelX:0 y:10 r:18 g:18 b:20];
+	[self pixelX:32 y:10 r:51 g:102 b:153];
+	[trail update:10];
+	[trail addFromX:0 y:40 toX:64 y:40 halfWidth:2 alpha:1];
+	[self begin];
+	[trail draw:_batch whiteTexture:[_textures whiteTexture] viewLeft:0 viewTop:0 viewRight:64 viewBottom:64];
+	[self finish];
+	[self pixelX:32 y:30 r:28 g:43 b:60];
+	[self pixelX:32 y:40 r:18 g:18 b:20];
+	[trail update:24];
+	XCTAssertFalse([trail isEmpty]);
+	[trail update:10];
+	XCTAssertTrue([trail isEmpty]);
+}
+
 - (void)testCameraEffectsPreserveExpectedColor
 {
 	TGScene *scene = [TGScene new];
@@ -708,6 +782,13 @@ static void *NativeIvar(id object, const char *name)
 	sprite.flashR = 0;
 	sprite.flashG = 1;
 	sprite.flashB = 0;
+	// The first draw queues the silhouette. As in the renderer, only
+	// the next frame can sample the offscreen blur.
+	[self begin];
+	[_batch draw:sprite];
+	[self finish];
+	[self pixelX:28 y:28 r:0 g:255 b:0];
+	[self pixelX:22 y:32 r:51 g:102 b:153];
 	[self begin];
 	[_batch draw:sprite];
 	[self finish];
@@ -789,6 +870,25 @@ static void *NativeIvar(id object, const char *name)
 	tick.duration = 1.0 / 60;
 	return tick;
 }
+- (void)testDisplayCadenceAndClockReset
+{
+	TGSceneRenderer *renderer = [[TGSceneRenderer alloc] initWithScene:[TGScene new] viewProxy:nil];
+	for (NSNumber *rate in @[@30, @60.045, @90, @120]) {
+		[renderer resetClock];
+		double step = 1 / rate.doubleValue;
+		XCTAssertEqual([renderer stepTimeAt:1], 0);
+		for (int i = 1; i <= 3600; i++) {
+			double tick = 1 + i * step;
+			XCTAssertEqualWithAccuracy([renderer stepTimeAt:tick], step, 1e-7);
+			if (i == 90) {
+				XCTAssertEqual([renderer stepTimeAt:tick], 0);
+				XCTAssertEqual([renderer stepTimeAt:tick - step], 0);
+			}
+		}
+		XCTAssertEqualWithAccuracy([renderer stepTimeAt:200], .1, 1e-7);
+	}
+}
+
 - (void)testBackpressurePreservesClockAndClampedRecovery
 {
  for (NSNumber *busy in @[@NO, @YES]) {

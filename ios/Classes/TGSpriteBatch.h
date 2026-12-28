@@ -74,6 +74,7 @@ NSString *TGBlendModeName(TGBlendMode mode);
 	 travelX:(float)travelX
 	 travelY:(float)travelY; // float[16] each, column-major; travel = camera position + shake
 - (void)draw:(TGSprite *)sprite;
+- (void)setCameraTravelX:(float)x y:(float)y;
 
 /** Circular draw configuration for this frame. */
 - (void)setWorldWrapX:(BOOL)enabled minX:(float)minX maxX:(float)maxX referenceX:(float)referenceX;

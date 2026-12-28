@@ -1010,8 +1010,6 @@ typedef struct {
 	}
 	[self applyAttachments:list];
 	[self normalizeWrappedSprites:list];
-	// Attachments and wrap normalization teleport sprites: index again
-	[_broadphase rebuild:_tagged wrapWidth:[self worldWrapWidth]];
 	[self checkCollisions:list];
 	if (dt > 0 && self.motionTrack) {
 		@synchronized (_sprites) {
@@ -3299,12 +3297,19 @@ static BOOL TGRectTouchesObb(float minX, float minY, float maxX, float maxY, con
  */
 - (void)checkCollisions:(NSArray<TGSprite *> *)list
 {
+	BOOL indexed = NO;
 	for (TGSprite *s in list) {
 		NSSet<NSString *> *groups = s.collidesWith;
 		if (groups.count == 0 || !s.visible) {
 			// hidden or de-configured mid-contact: everything separates
 			[self endAllCollisions:s];
 			continue;
+		}
+		// Attachments and wrapping can teleport sprites after resolution.
+		// Reindex only when a visible sprite actually needs a contact query.
+		if (!indexed) {
+			[_broadphase rebuild:_tagged wrapWidth:[self worldWrapWidth]];
+			indexed = YES;
 		}
 		NSArray<TGSprite *> *nearby = s.swept ? [_broadphase querySwept:s] : [_broadphase queryShape:s];
 		for (TGSprite *other in nearby) {

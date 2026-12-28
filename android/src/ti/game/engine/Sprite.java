@@ -408,7 +408,7 @@ public class Sprite
 	// Looping animations keep this elapsed total indefinitely. Float summation
 	// drifts by whole frames in long sessions even when every dt is accurate.
 	private double animationTime = 0.0;
-	private boolean playing = false;
+	private volatile boolean playing = false;
 	// Chained follow-ups (play(name, { then: ... })): each queued name
 	// auto-plays as the previous non-looping animation finishes.
 	private final ArrayDeque<String> animationQueue = new ArrayDeque<>();
@@ -725,7 +725,11 @@ public class Sprite
 		if (flashLeft > 0f) {
 			flashRemaining = Math.max(0f, flashLeft - dt);
 		}
-		updateAnimation(dt);
+		// Idle sprites need no monitor. Recheck under the lock in case stop()
+		// raced this read, just as on Apple.
+		if (playing) {
+			updateAnimation(dt);
+		}
 		updateTweens(dt);
 		updateIdle(dt);
 		frameDeltaX = x - startX;
@@ -762,12 +766,15 @@ public class Sprite
 	/** Scene calls this after solid resolution, when blocked motion is known. */
 	void finishDamping()
 	{
+		if (linearDamping <= 0f) {
+			return;
+		}
 		// Rect walls retain inward velocity for held-button movement. It is
 		// blocked motion, so exclude it from the tangential rest decision.
 		boolean blockedX = (wallSide == 1 && velocityX > 0f) || (wallSide == -1 && velocityX < 0f);
 		float vx = blockedX ? 0f : velocityX;
 		float speed2 = vx * vx + velocityY * velocityY;
-		if (linearDamping <= 0f || speed2 >= 16f) {
+		if (speed2 >= 16f) {
 			return;
 		}
 		float work = vx * driveX + velocityY * driveY;

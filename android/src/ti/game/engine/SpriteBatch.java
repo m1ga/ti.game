@@ -5,6 +5,7 @@ import android.opengl.GLES20;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
+import java.nio.ShortBuffer;
 
 /**
  * ES 2.0 sprite batcher: accumulates quads and issues one draw call per
@@ -33,7 +34,8 @@ public class SpriteBatch
 
 	private static final int MAX_QUADS = 1000;
 	private static final int FLOATS_PER_VERTEX = 8; // x, y, u, v, r, g, b, a
-	private static final int VERTICES_PER_QUAD = 6; // two triangles
+	private static final int VERTICES_PER_QUAD = 4;
+	private static final int INDICES_PER_QUAD = 6;
 
 	private static final String VERTEX_SHADER =
 		"uniform mat4 uProj;\n"
@@ -83,6 +85,7 @@ public class SpriteBatch
 
 	private final float[] vertices = new float[MAX_QUADS * VERTICES_PER_QUAD * FLOATS_PER_VERTEX];
 	private final FloatBuffer buffer;
+	private final ShortBuffer indices;
 	private int quadCount = 0;
 	private int currentTexture = -1;
 	private int blendMode = BLEND_NORMAL;
@@ -169,6 +172,16 @@ public class SpriteBatch
 		buffer = ByteBuffer.allocateDirect(vertices.length * 4)
 			.order(ByteOrder.nativeOrder())
 			.asFloatBuffer();
+		// Both triangles share the diagonal. Client memory survives context
+		// loss, and the same winding and UVs work for every batch and pass.
+		indices = ByteBuffer.allocateDirect(MAX_QUADS * INDICES_PER_QUAD * 2)
+			.order(ByteOrder.nativeOrder())
+			.asShortBuffer();
+		for (int i = 0; i < MAX_QUADS * VERTICES_PER_QUAD; i += VERTICES_PER_QUAD) {
+			indices.put((short) i).put((short) (i + 1)).put((short) (i + 2));
+			indices.put((short) (i + 1)).put((short) (i + 3)).put((short) (i + 2));
+		}
+		indices.flip();
 	}
 
 	/** (Re)creates shaders; call from onSurfaceCreated. */
@@ -252,8 +265,7 @@ public class SpriteBatch
 		pixelOriginX = originX;
 		pixelOriginY = originY;
 		pixelScale = Math.max(0.0001f, screenScale);
-		cameraTravelX = travelX;
-		cameraTravelY = travelY;
+		setCameraTravel(travelX, travelY);
 		quadCount = 0;
 		currentTexture = -1;
 		activeProgram = 0;
@@ -264,6 +276,12 @@ public class SpriteBatch
 		GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
 		GLES20.glEnable(GLES20.GL_BLEND);
 		GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
+	}
+
+	void setCameraTravel(float x, float y)
+	{
+		cameraTravelX = x;
+		cameraTravelY = y;
 	}
 
 	/** Circular draw configuration for this frame. */
@@ -799,9 +817,7 @@ public class SpriteBatch
 		i = putVertex(i, x0, y0, u0, v0, r, g, b, top);
 		i = putVertex(i, x1, y1, u1, v1, r, g, b, rightTop);
 		i = putVertex(i, x2, y2, u2, v2, r, g, b, bottom);
-		i = putVertex(i, x1, y1, u1, v1, r, g, b, rightTop);
-		i = putVertex(i, x3, y3, u3, v3, r, g, b, rightBottom);
-		putVertex(i, x2, y2, u2, v2, r, g, b, bottom);
+		putVertex(i, x3, y3, u3, v3, r, g, b, rightBottom);
 		quadCount++;
 	}
 
@@ -824,18 +840,10 @@ public class SpriteBatch
 		flush();
 	}
 
-	private void flush()
+	// All programs use the same attribute locations and direct buffer.
+	// Other passes may replace the pointers between begin/end pairs.
+	private void bindVertices()
 	{
-		if (quadCount == 0 || currentTexture < 0) {
-			quadCount = 0;
-			return;
-		}
-		int vertexCount = quadCount * VERTICES_PER_QUAD;
-		buffer.position(0);
-		buffer.put(vertices, 0, vertexCount * FLOATS_PER_VERTEX);
-
-		GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, currentTexture);
-
 		int stride = FLOATS_PER_VERTEX * 4;
 		buffer.position(0);
 		GLES20.glVertexAttribPointer(ATTR_POS, 2, GLES20.GL_FLOAT, false, stride, buffer);
@@ -846,6 +854,19 @@ public class SpriteBatch
 		buffer.position(4);
 		GLES20.glVertexAttribPointer(ATTR_COLOR, 4, GLES20.GL_FLOAT, false, stride, buffer);
 		GLES20.glEnableVertexAttribArray(ATTR_COLOR);
+	}
+
+	private void flush()
+	{
+		if (quadCount == 0 || currentTexture < 0) {
+			quadCount = 0;
+			return;
+		}
+		int vertexCount = quadCount * VERTICES_PER_QUAD;
+		buffer.position(0);
+		buffer.put(vertices, 0, vertexCount * FLOATS_PER_VERTEX);
+		if (drawCalls == 0) bindVertices();
+		GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, currentTexture);
 
 		boolean lighting = lightTexture != 0 && activeProgram == program
 			&& (blendMode == BLEND_LIGHT || blendMode == BLEND_LIT || blendMode == BLEND_LIT_BASE || blendMode == BLEND_LIT_BODY);
@@ -860,7 +881,7 @@ public class SpriteBatch
 			GLES20.glUniformMatrix4fv(lightProjection, 1, false, screenSpace ? screenProjection : projection, 0);
 			GLES20.glUniform1i(lightMode, blendMode == BLEND_LIGHT ? 1 : blendMode == BLEND_LIT_BASE ? 2 : blendMode == BLEND_LIT_BODY ? 3 : 0);
 		}
-		GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, vertexCount);
+		GLES20.glDrawElements(GLES20.GL_TRIANGLES, quadCount * INDICES_PER_QUAD, GLES20.GL_UNSIGNED_SHORT, indices);
 		if (lighting || coverage) GLES20.glUseProgram(activeProgram);
 		drawCalls++;
 		quadCount = 0;
