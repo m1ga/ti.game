@@ -136,7 +136,7 @@ public class TouchController implements View.OnTouchListener
 				downX = scene.screenToWorldX(event.getX());
 				downY = scene.screenToWorldY(event.getY());
 				downTime = event.getEventTime();
-				pointerDown(event.getPointerId(0), downX, downY, downTime);
+				pointerDown(event, 0, downX, downY);
 				fireOnView("press", downX, downY);
 				return true;
 			}
@@ -145,7 +145,7 @@ public class TouchController implements View.OnTouchListener
 				int index = event.getActionIndex();
 				float wx = scene.screenToWorldX(event.getX(index));
 				float wy = scene.screenToWorldY(event.getY(index));
-				boolean claimed = pointerDown(event.getPointerId(index), wx, wy, event.getEventTime());
+				boolean claimed = pointerDown(event, index, wx, wy);
 				if (!claimed && event.getPointerCount() == 2) {
 					// second finger on empty space (or the held sprite
 					// itself) modifies the held sprite: pinch / rotate
@@ -191,18 +191,14 @@ public class TouchController implements View.OnTouchListener
 					if (g.sprite == target) {
 						continue; // two-finger gesture owns this sprite
 					}
-					drag(g, scene.screenToWorldX(event.getX(i)),
-						scene.screenToWorldY(event.getY(i)), event.getEventTime());
+					drag(g, event.getX(i), event.getY(i), event.getEventTime());
 				}
 				return true;
 			}
 
 			case MotionEvent.ACTION_POINTER_UP: {
 				int index = event.getActionIndex();
-				finishGesture(event.getPointerId(index),
-					scene.screenToWorldX(event.getX(index)),
-					scene.screenToWorldY(event.getY(index)),
-					event.getEventTime(), true);
+				finishGesture(event, index);
 				if (event.getPointerCount() <= 2) {
 					if (rotatePending && modifierTarget != null) {
 						fireRotate(modifierTarget);
@@ -227,7 +223,7 @@ public class TouchController implements View.OnTouchListener
 					fireOnView("tap", upX, upY);
 				}
 				fireOnView("release", upX, upY);
-				finishGesture(event.getPointerId(0), upX, upY, event.getEventTime(), true);
+				finishGesture(event, 0);
 				resetAll();
 				return true;
 			}
@@ -255,17 +251,18 @@ public class TouchController implements View.OnTouchListener
 
 	/** Hit-tests a new finger and claims the sprite (a new Gesture) if no
 	 *  other finger holds it yet. Returns whether a sprite was claimed. */
-	private boolean pointerDown(int pointerId, float wx, float wy, long time)
+	private boolean pointerDown(MotionEvent event, int index, float wx, float wy)
 	{
-		Sprite hit = scene.hitTest(wx, wy);
+		float sx = event.getX(index), sy = event.getY(index);
+		Sprite hit = scene.hitTest(wx, wy, sx, sy);
 		if (hit == null || isClaimed(hit)) {
 			return false;
 		}
 		// Gestures track coordinates in the sprite's own space, so drags
 		// on screenFixed sprites (HUD buttons) follow the finger 1:1.
-		float tx = toSpriteSpaceX(hit, wx);
-		float ty = toSpriteSpaceY(hit, wy);
-		gestures.put(pointerId, new Gesture(hit, tx, ty, time));
+		float tx = hit.screenFixed ? sx : parallaxX(hit, wx);
+		float ty = hit.screenFixed ? sy : parallaxY(hit, wy);
+		gestures.put(event.getPointerId(index), new Gesture(hit, tx, ty, event.getEventTime()));
 		KrollDict data = positionData(hit);
 		data.put("touchX", tx);
 		data.put("touchY", ty);
@@ -273,28 +270,24 @@ public class TouchController implements View.OnTouchListener
 		return true;
 	}
 
-	private float toSpriteSpaceX(Sprite s, float wx)
+	private float parallaxX(Sprite s, float wx)
 	{
-		if (s.screenFixed) {
-			return scene.worldToScreenX(wx);
-		}
 		// parallax sprites render shifted by the unapplied camera travel
 		return (s.scrollFactor != 1f) ? wx - (1f - s.scrollFactor) * scene.cameraX : wx;
 	}
 
-	private float toSpriteSpaceY(Sprite s, float wy)
+	private float parallaxY(Sprite s, float wy)
 	{
-		if (s.screenFixed) {
-			return scene.worldToScreenY(wy);
-		}
 		return (s.scrollFactor != 1f) ? wy - (1f - s.scrollFactor) * scene.cameraY : wy;
 	}
 
 	private void drag(Gesture g, float tx, float ty, long now)
 	{
 		Sprite s = g.sprite;
-		tx = toSpriteSpaceX(s, tx);
-		ty = toSpriteSpaceY(s, ty);
+		if (!s.screenFixed) {
+			tx = parallaxX(s, scene.screenToWorldX(tx));
+			ty = parallaxY(s, scene.screenToWorldY(ty));
+		}
 		if (!g.dragging && distance(tx, ty, g.downX, g.downY) > slopFor(s)) {
 			g.dragging = true;
 			s.dragged = true;
@@ -352,25 +345,30 @@ public class TouchController implements View.OnTouchListener
 		}
 	}
 
-	private void finishGesture(int pointerId, float upX, float upY, long time, boolean allowTap)
+	private void finishGesture(MotionEvent event, int index)
 	{
+		int pointerId = event.getPointerId(index);
 		Gesture g = gestures.get(pointerId);
 		if (g == null) {
 			return;
 		}
 		gestures.remove(pointerId);
 		Sprite s = g.sprite;
-		upX = toSpriteSpaceX(s, upX);
-		upY = toSpriteSpaceY(s, upY);
 		s.dragged = false;
 		if (g.dragging) {
 			fire(s, "dragend", positionData(s));
-		} else if (allowTap && time - g.downTime < TAP_TIMEOUT_MS
-				&& distance(upX, upY, g.downX, g.downY) <= slopFor(s)) {
-			KrollDict data = positionData(s);
-			data.put("touchX", upX);
-			data.put("touchY", upY);
-			fire(s, "tap", data);
+		} else if (event.getEventTime() - g.downTime < TAP_TIMEOUT_MS) {
+			float upX = event.getX(index), upY = event.getY(index);
+			if (!s.screenFixed) {
+				upX = parallaxX(s, scene.screenToWorldX(upX));
+				upY = parallaxY(s, scene.screenToWorldY(upY));
+			}
+			if (distance(upX, upY, g.downX, g.downY) <= slopFor(s)) {
+				KrollDict data = positionData(s);
+				data.put("touchX", upX);
+				data.put("touchY", upY);
+				fire(s, "tap", data);
+			}
 		}
 		fire(s, "release", positionData(s));
 	}

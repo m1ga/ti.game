@@ -3387,12 +3387,20 @@ static void fireCollisionEnd(TGSprite *s, TGSprite *other)
 
 - (TGSprite *)hitTestX:(float)x y:(float)y
 {
+	return [self hitTestX:x y:y surface:CGPointMake([self worldToScreenX:x], [self worldToScreenY:y])];
+}
+
+- (TGSprite *)hitTestX:(float)x y:(float)y surface:(CGPoint)surface
+{
 	NSArray<TGSprite *> *list = [self snapshot];
 	for (NSInteger i = (NSInteger)list.count - 1; i >= 0; i--) {
 		TGSprite *s = list[i];
-		float hitX = (self.worldWrapXEnabled && s.wrapWorldX && !s.screenFixed)
-			? [self nearestWorldX:x reference:s.x] : x;
-		if ([s hitTestX:hitX y:y]) {
+		if (s.screenFixed) {
+			if ([s hitTestPointX:(float)surface.x y:(float)surface.y]) return s;
+			continue;
+		}
+		float hitX = (self.worldWrapXEnabled && s.wrapWorldX) ? [self nearestWorldX:x reference:s.x] : x;
+		if ([s hitTestPointX:hitX y:y]) {
 			return s;
 		}
 	}

@@ -860,21 +860,20 @@ static double TGCorneringTraction(double load)
 
 - (BOOL)hitTestX:(float)px y:(float)py
 {
+	TGScene *sc = self.scene;
+	if (self.screenFixed && sc != nil) {
+		return [self hitTestPointX:[sc worldToScreenX:px] y:[sc worldToScreenY:py]];
+	}
+	return [self hitTestPointX:px y:py];
+}
+
+- (BOOL)hitTestPointX:(float)px y:(float)py
+{
 	if (!self.visible || [self effectiveOpacity] <= 0.0f || !self.touchEnabled) {
 		return NO;
 	}
-	// Screen-fixed sprites live in surface coordinates; the touch
-	// arrives in world space, so map it back before testing. Parallax
-	// sprites render shifted by the unapplied part of the camera
-	// travel — shift the touch the same way (shake is already absent
-	// from touch mapping).
-	if (self.screenFixed) {
-		TGScene *sc = self.scene;
-		if (sc != nil) {
-			px = [sc worldToScreenX:px];
-			py = [sc worldToScreenY:py];
-		}
-	} else if (self.scrollFactor != 1.0f) {
+	// Match the part of camera travel omitted by parallax rendering.
+	if (!self.screenFixed && self.scrollFactor != 1.0f) {
 		TGScene *sc = self.scene;
 		if (sc != nil) {
 			px -= (1.0f - self.scrollFactor) * sc.cameraX;
