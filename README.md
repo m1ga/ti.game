@@ -485,6 +485,20 @@ sprite belongs to at most one finger). A second finger that lands on
 empty space — or on the sprite already held — instead pinches/rotates
 the held sprite (per its `pinchable`/`rotatable` flags).
 
+On Android, a visible sprite with `draggable: true` automatically requests
+low-latency presentation once the finger moves past the system's drag
+threshold. The renderer uses Android's presentation-time extension when
+available. It returns to normal pacing when the last visible drag ends or
+is cancelled. A stationary press, a touch on the background, or a touch on
+a non-draggable sprite leaves presentation unchanged. Moving the camera or
+following a sprite with `view.follow()` also leaves presentation unchanged.
+
+Try [Motion replay](example/motion-replay.js). Drag the ship, then release
+it to watch the ghost. The engine moves the ship on native touch updates.
+The roughly 10 Hz `drag` event is for observing the gesture. Writing its
+coordinates back to the sprite can replace a newer position with an older
+one. No JavaScript timer, presentation switch or change to `maxFps` is needed.
+
 The GameView also fires `press` / `tap` / `release` for *every* touch
 (tap-anywhere controls, flappy-style). Standard Titanium touch events are
 not available on the game view — but ordinary Titanium buttons/views

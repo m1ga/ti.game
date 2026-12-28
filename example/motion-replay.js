@@ -7,6 +7,8 @@ module.exports = function () {
 	var stars = Game.createSpriteSheet({ image: 'assets/stars.png', frameWidth: 512, frameHeight: 512, repeat: true });
 	var ships = Game.createSpriteSheet({ image: 'assets/ship.png', frameWidth: 64, frameHeight: 64 });
 	var sky = Game.createSprite({ sheet: stars, tileRepeat: true, touchEnabled: false, opacity: 0.6 });
+	// Native dragging also selects low-latency presentation on supported
+	// Android devices. The ghost and camera need no presentation settings.
 	var source = Game.createSprite({ sheet: ships, draggable: true, zIndex: 2 });
 	var ghost = Game.createSprite({ sheet: ships, touchEnabled: false, tintColor: '#60faff', opacity: 0.7, visible: false });
 	view.add(sky);
@@ -92,6 +94,8 @@ module.exports = function () {
 		hint.text = samples ? String.format(L('motion_result'), Math.round(distance / samples), rows.length - 1) : L('motion_error');
 	}
 	source.addEventListener('dragstart', function () {
+		// Record the native motion directly. The throttled drag event is
+		// intended for observers and would miss intermediate positions.
 		if (!width || mode === 'following') return;
 		if (mode === 'ready') {
 			if (!view.playMotionCapture(ghost, -1)) return fail();
