@@ -50,10 +50,15 @@
 @interface CountingRenderer : TGSceneRenderer
 {
   @public
-	atomic_uint frames;
+	atomic_uint frames, resets;
 }
 @end
 @implementation CountingRenderer
+- (void)resetClock
+{
+	[super resetClock];
+	atomic_fetch_add(&resets, 1);
+}
 - (BOOL)drawFrame:(CFTimeInterval)time
 	commandBuffer:(id<MTLCommandBuffer>)command
 		   target:(id<MTLTexture>)target
@@ -137,6 +142,21 @@ static void *NativeIvar(id object, const char *name)
 	return (uint8_t *)(__bridge void *)object +
 		   ivar_getOffset(class_getInstanceVariable([object class], name));
 }
+
+// Count display callbacks, including those that return without drawing.
+@interface CountingMetalView : TGMetalView
+{
+  @public
+	atomic_uint ticks;
+}
+@end
+@implementation CountingMetalView
+- (void)tick:(CADisplayLink *)link
+{
+	atomic_fetch_add(&ticks, 1);
+	[super tick:link];
+}
+@end
 
 @interface RendererTests : XCTestCase
 @end
@@ -448,13 +468,17 @@ static void *NativeIvar(id object, const char *name)
 					 *rb = [[CountingRenderer alloc] initWithScene:b viewProxy:nil];
 	atomic_init(&ra->frames, 0);
 	atomic_init(&rb->frames, 0);
+	atomic_init(&ra->resets, 0);
+	atomic_init(&rb->resets, 0);
 	__block UIWindow *window;
-	__block TGMetalView *hidden, *visible;
+	__block CountingMetalView *hidden;
+	__block TGMetalView *visible;
 	void (^setup)(void) = ^{
 	  window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 128, 64)];
 	  window.rootViewController = [UIViewController new];
 	  [window makeKeyAndVisible];
-	  hidden = [[TGMetalView alloc] initWithFrame:CGRectMake(0, 0, 64, 64) renderer:ra];
+	  hidden = [[CountingMetalView alloc] initWithFrame:CGRectMake(0, 0, 64, 64) renderer:ra];
+	  atomic_init(&hidden->ticks, 0);
 	  visible = [[TGMetalView alloc] initWithFrame:CGRectMake(64, 0, 64, 64) renderer:rb];
 	  [window.rootViewController.view addSubview:hidden];
 	  [window.rootViewController.view addSubview:visible];
@@ -473,8 +497,10 @@ static void *NativeIvar(id object, const char *name)
 	  [first fulfill];
 	});
 	[self waitForExpectations:@[ first ] timeout:4];
+	XCTAssertEqual(atomic_load(&hidden->ticks), 0u);
 	XCTAssertEqual(atomic_load(&ra->frames), 0u);
 	XCTAssertGreaterThan(atomic_load(&rb->frames), 0u);
+	unsigned resets = atomic_load(&rb->resets);
 	[NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillResignActiveNotification
 													  object:nil];
 	[hidden resumeRendering];
@@ -484,6 +510,7 @@ static void *NativeIvar(id object, const char *name)
 	  [background fulfill];
 	});
 	[self waitForExpectations:@[ background ] timeout:4];
+	XCTAssertEqual(atomic_load(&hidden->ticks), 0u);
 	XCTAssertEqual(atomic_load(&ra->frames), 0u);
 	[NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification
 													  object:nil];
@@ -492,7 +519,15 @@ static void *NativeIvar(id object, const char *name)
 	  [resumed fulfill];
 	});
 	[self waitForExpectations:@[ resumed ] timeout:4];
+	XCTAssertGreaterThan(atomic_load(&hidden->ticks), 0u);
 	XCTAssertGreaterThan(atomic_load(&ra->frames), 0u);
+	XCTAssertGreaterThan(atomic_load(&rb->resets), resets);
+	[hidden pauseRendering];
+	XCTestExpectation *paused = [self expectationWithDescription:@"stop a sleeping render thread"];
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+	  [paused fulfill];
+	});
+	[self waitForExpectations:@[ paused ] timeout:4];
 	[hidden stopRendering];
 	[visible stopRendering];
 	unsigned stopped = atomic_load(&ra->frames);

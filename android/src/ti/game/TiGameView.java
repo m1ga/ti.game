@@ -51,6 +51,8 @@ public final class TiGameView extends TiUIView implements TiLifecycle.OnLifecycl
 	private static final WeakHashMap<Window, Float> requestedRates = new WeakHashMap<>();
 	private boolean visible;
 	private volatile boolean renderingPaused;
+	private volatile boolean manualPaused;
+	private volatile boolean activityPaused;
 	private final GLSurfaceView glView;
 	private final FrameScheduler frames;
 	private final InputResolver input;
@@ -117,7 +119,7 @@ public final class TiGameView extends TiUIView implements TiLifecycle.OnLifecycl
 		Activity activity = proxy.getActivity();
 		input = ((GameViewProxy) proxy).getInputResolver();
 		canvasInput = new CanvasInput(input, proxy);
-		glView = new GLSurfaceView(activity) {
+		glView = new GameSurfaceView(activity) {
 			@Override
 			protected void onAttachedToWindow()
 			{
@@ -284,24 +286,34 @@ public final class TiGameView extends TiUIView implements TiLifecycle.OnLifecycl
 		}
 	}
 
-	public void pauseRendering()
+	// Returning to the activity must not restart a game paused by its owner.
+	private synchronized void updateRendering()
 	{
-		if (!renderingShutdown) {
-			renderingPaused = true;
-			updateWindowRate();
+		boolean paused = manualPaused || activityPaused;
+		if (renderingShutdown || renderingPaused == paused) {
+			return;
+		}
+		renderingPaused = paused;
+		updateWindowRate();
+		if (!paused) {
+			glView.onResume();
+			frames.setPaused(false);
+		} else {
 			frames.setPaused(true);
 			glView.onPause();
 		}
 	}
 
+	public void pauseRendering()
+	{
+		manualPaused = true;
+		updateRendering();
+	}
+
 	public void resumeRendering()
 	{
-		if (!renderingShutdown) {
-			renderingPaused = false;
-			updateWindowRate();
-			glView.onResume();
-			frames.setPaused(false);
-		}
+		manualPaused = false;
+		updateRendering();
 	}
 
 	/** Stops and detaches the native surface exactly once. */
@@ -436,7 +448,8 @@ public final class TiGameView extends TiUIView implements TiLifecycle.OnLifecycl
 	public void onResume(Activity activity)
 	{
 		if (!renderingShutdown) {
-			resumeRendering();
+			activityPaused = false;
+			updateRendering();
 			updateDisplayRefreshRate();
 			SoundEngine.notifyActivityResumed();
 		}
@@ -457,7 +470,8 @@ public final class TiGameView extends TiUIView implements TiLifecycle.OnLifecycl
 	public void onPause(Activity activity)
 	{
 		if (!renderingShutdown) {
-			pauseRendering();
+			activityPaused = true;
+			updateRendering();
 			SoundEngine.notifyActivityPaused();
 			// key-up events are lost while in the background — don't leave
 			// a direction held down in JS

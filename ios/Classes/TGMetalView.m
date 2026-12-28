@@ -138,8 +138,9 @@
 }
 - (void)stopRendering
 {
-	atomic_store(&_running, false);
 	[_threadCondition lock];
+	atomic_store(&_running, false);
+	[_threadCondition broadcast];
 	NSThread *thread = _renderThread;
 	if (thread != NSThread.currentThread)
 		while (_renderThread == thread && thread)
@@ -150,9 +151,16 @@
 {
 	atomic_store(&_paused, true);
 }
+- (void)wakeRenderThread
+{
+	[_threadCondition lock];
+	[_threadCondition signal];
+	[_threadCondition unlock];
+}
 - (void)resumeRendering
 {
 	atomic_store(&_paused, false);
+	[self wakeRenderThread];
 }
 - (void)applicationWillResignActive
 {
@@ -161,6 +169,7 @@
 - (void)applicationDidBecomeActive
 {
 	atomic_store(&_appActive, true);
+	[self wakeRenderThread];
 }
 - (void)setMaxFps:(int)maxFps
 {
@@ -179,6 +188,21 @@
 		{
 			@autoreleasepool
 			{
+				if (atomic_load(&_paused) || !atomic_load(&_appActive))
+				{
+					// Only the render thread owns the link. Sleep without polling
+					// its run loop until both pause reasons clear or the view closes.
+					_displayLink.paused = YES;
+					_previousDisplayTimestamp = 0;
+					_clockStale = YES;
+					[_threadCondition lock];
+					while (atomic_load(&_running) && (atomic_load(&_paused) || !atomic_load(&_appActive)))
+						[_threadCondition wait];
+					[_threadCondition unlock];
+					if (!atomic_load(&_running))
+						break;
+					_displayLink.paused = NO;
+				}
 				[NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode
 									   beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
 			}

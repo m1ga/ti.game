@@ -1565,7 +1565,7 @@ Tween easing constants are `EASE_LINEAR`, `EASE_IN`, `EASE_OUT`,
 | `add(object)` / `add([objects])` | method | — | Add Sprite/Text, Emitter, Rope or TileLayer objects. An array crosses the bridge once and is committed in one native scene update |
 | `remove(object)` | method | — | Remove one object. Removing a Sprite/Text also removes its attached descendants recursively |
 | `removeAllSprites()` | method | — | Remove Sprite/Text objects and their attachments only. Emitters, ropes and tile layers remain and must be removed separately |
-| `pause()` / `resume()` | method | — | Stop or restart the render loop. App lifecycle handling is automatic |
+| `pause()` / `resume()` | method | — | Stop or restart this view’s render loop independently of other views. The engine handles the app lifecycle automatically. A view paused with `pause()` stays paused when the app returns to the foreground. If you call `resume()` in the background, rendering waits until the app is active |
 | `backgroundColor` | R/W | — | Native scene clear color |
 | `maxFps` | R/W | `0` | Requested frame cap. `0` leaves display scheduling to the platform. On Android, a supported cap above 60 (for example, `maxFps: 90` or `maxFps: 120`) also requests that refresh rate while the view is visible and running. Android may choose a lower rate. An existing host window preference takes priority |
 | `timeScale` | R/W | `1` | Multiplier for physics, animations, tweens, particles, timers and camera. `0` freezes those systems while rendering and touch continue |
@@ -2066,6 +2066,7 @@ android/src/ti/game/
 ├── TiGameModule.java        Module entry; easing constants
 ├── GameViewProxy.java       createGameView() — owns the Scene
 ├── TiGameView.java          TiUIView wrapping GLSurfaceView + lifecycle
+├── GameSurfaceView.java     Keeps a paused GL thread idle while other views render
 ├── SpriteProxy.java         createSprite() — JS-facing sprite API
 ├── SpriteSheetProxy.java    createSpriteSheet() — grid or atlas
 ├── SoundProxy.java          createSound() — SoundPool effect or MediaPlayer music
