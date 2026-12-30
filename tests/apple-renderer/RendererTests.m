@@ -184,6 +184,15 @@ static void *NativeIvar(id object, const char *name)
 }
 @end
 
+@interface GeometryProbe : TGSprite
+@property (nonatomic) int widths, heights, opacities;
+@end
+@implementation GeometryProbe
+- (float)drawWidth { _widths++; return [super drawWidth]; }
+- (float)drawHeight { _heights++; return [super drawHeight]; }
+- (float)effectiveOpacity { _opacities++; return [super effectiveOpacity]; }
+@end
+
 @interface RendererTests : XCTestCase
 @end
 @implementation RendererTests
@@ -299,7 +308,7 @@ static void *NativeIvar(id object, const char *name)
 	[renderer surfaceChangedWithWidth:64 height:64];
 	ImageLoader *loader = [self loader];
 	TGSpriteSheet *sheet = [self sheet:loader];
-	TGSprite *light = [TGSprite new], *cover = [TGSprite new], *body = [TGSprite new];
+	GeometryProbe *light = [GeometryProbe new], *cover = [GeometryProbe new], *body = [GeometryProbe new];
 	for (TGSprite *sprite in @[light, cover, body]) {
 		sprite.sheet = sheet;
 		sprite.x = sprite.y = 32;
@@ -327,11 +336,19 @@ static void *NativeIvar(id object, const char *name)
 		}
 		if (frame == 5) light.visible = NO;
 		if (frame == 6) body.blendMode = TGBlendModeNormal;
+		for (GeometryProbe *s in @[light, cover, body]) {
+			s.widths = s.heights = s.opacities = 0;
+		}
 		_command = [_queue commandBuffer];
 		XCTAssertTrue([renderer drawFrame:1 + frame / 60.0 commandBuffer:_command target:_target slot:0]);
 		[_command commit];
 		[_command waitUntilCompleted];
 		XCTAssertEqual(_command.status, MTLCommandBufferStatusCompleted);
+		for (GeometryProbe *s in @[light, cover, body]) {
+			XCTAssertEqual(s.widths, s.visible ? 1 : 0);
+			XCTAssertEqual(s.heights, s.widths);
+			XCTAssertEqual(s.opacities, s.widths);
+		}
 		[self readPixels];
 		// The source texture has red at top left and blue at bottom left.
 		[self pixelX:4 y:4 r:frame == 0 || frame == 4 ? 255 : 0 g:0 b:frame == 3 ? 255 : 0];
@@ -375,6 +392,49 @@ static void *NativeIvar(id object, const char *name)
 		XCTAssertEqual(_command.status, MTLCommandBufferStatusCompleted);
 		[self readPixels];
 		[self pixelX:4 y:4 r:255 g:0 b:0];
+	}
+}
+
+- (void)testLightProjectionExpiresWhenCameraOrVisibilityChanges
+{
+	TGScene *scene = [TGScene new];
+	TGSceneRenderer *renderer = [[TGSceneRenderer alloc] initWithScene:scene viewProxy:nil];
+	[renderer surfaceCreated];
+	[renderer surfaceChangedWithWidth:64 height:64];
+	ImageLoader *loader = [self loader];
+	TGSpriteSheet *sheet = [self sheet:loader];
+	GeometryProbe *light = [GeometryProbe new];
+	light.blendMode = TGBlendModeLight;
+	light.x = 288;
+	light.y = 32;
+	light.sheet = sheet;
+	light.scaleX = light.scaleY = 32;
+	[scene add:light];
+	TGSprite *body = [TGSprite new];
+	body.sheet = sheet;
+	body.screenFixed = YES;
+	body.x = body.y = 32;
+	body.scaleX = body.scaleY = 32;
+	body.zIndex = 1;
+	body.blendMode = TGBlendModeLit;
+	body.tintR = body.tintG = body.tintB = 0;
+	[scene add:body];
+	for (int frame = 0; frame < 6; frame++) {
+		// Only the second camera position sees the source.
+		scene.cameraX = frame == 0 || frame == 2 ? 0 : 256;
+		light.visible = frame != 3;
+		light.opacity = frame == 4 ? 0 : 1;
+		light.widths = light.heights = light.opacities = 0;
+		_command = [_queue commandBuffer];
+		XCTAssertTrue([renderer drawFrame:1 + frame / 60.0 commandBuffer:_command target:_target slot:0]);
+		[_command commit];
+		[_command waitUntilCompleted];
+		XCTAssertEqual(_command.status, MTLCommandBufferStatusCompleted);
+		XCTAssertEqual(light.widths, frame == 3 || frame == 4 ? 0 : 1);
+		XCTAssertEqual(light.heights, light.widths);
+		XCTAssertEqual(light.opacities, frame == 3 ? 0 : 1);
+		[self readPixels];
+		[self pixelX:4 y:4 r:frame == 1 || frame == 5 ? 255 : 0 g:0 b:0];
 	}
 }
 

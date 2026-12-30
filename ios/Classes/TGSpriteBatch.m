@@ -315,8 +315,14 @@ static inline float snapToPixel(TGSprite *s, float value, float origin, float sc
 
 - (void)draw:(TGSprite *)s
 {
+	[self draw:s x:[self parallaxX:s] y:[self parallaxY:s]
+		 width:[s drawWidth] height:[s drawHeight] opacity:[s effectiveOpacity]];
+}
+
+- (void)draw:(TGSprite *)s x:(float)x y:(float)y width:(float)w height:(float)h opacity:(float)opacity
+{
 	if ([s isKindOfClass:[TGTextSprite class]]) {
-		[self drawText:(TGTextSprite *)s];
+		[self drawText:(TGTextSprite *)s x:x y:y opacity:opacity];
 		return;
 	}
 	TGSpriteSheet *sheet = s.sheet;
@@ -331,8 +337,6 @@ static inline float snapToPixel(TGSprite *s, float value, float origin, float sc
 	[self setBlendMode:s.blendMode];
 	[self ensureCapacity:[sheet textureResource]];
 
-	float w = [s drawWidth];
-	float h = [s drawHeight];
 	float ax = s.anchorX * w;
 	float ay = s.anchorY * h;
 	float rad = s.rotation * (float)M_PI / 180.0f;
@@ -340,9 +344,7 @@ static inline float snapToPixel(TGSprite *s, float value, float origin, float sc
 	float sinr = sinf(rad);
 	float sx = s.scaleX;
 	float sy = s.scaleY;
-	float alpha = MAX(0.0f, MIN(1.0f, [s effectiveOpacity]));
-	float x = [self parallaxX:s];
-	float y = [self parallaxY:s];
+	float alpha = MAX(0.0f, MIN(1.0f, opacity));
 	if (s.pixelSnap) {
 		x = snapToPixel(s, x, _pixelOriginX, _pixelScale);
 		y = snapToPixel(s, y, _pixelOriginY, _pixelScale);
@@ -434,7 +436,7 @@ static inline float snapToPixel(TGSprite *s, float value, float origin, float sc
  * font's texture, so a label is one batch run; the glow mask covers
  * the whole layout and the flash reuses the silhouette shader per glyph.
  */
-- (void)drawText:(TGTextSprite *)s
+- (void)drawText:(TGTextSprite *)s x:(float)x y:(float)y opacity:(float)opacity
 {
 	TGBitmapFont *font = s.font;
 	if (font == nil) {
@@ -459,9 +461,7 @@ static inline float snapToPixel(TGSprite *s, float value, float origin, float sc
 	float sinr = sinf(rad);
 	float sx = s.scaleX;
 	float sy = s.scaleY;
-	float alpha = MAX(0.0f, MIN(1.0f, [s effectiveOpacity]));
-	float x = [self parallaxX:s];
-	float y = [self parallaxY:s];
+	float alpha = MAX(0.0f, MIN(1.0f, opacity));
 	if (s.pixelSnap) {
 		x = snapToPixel(s, x, _pixelOriginX, _pixelScale);
 		y = snapToPixel(s, y, _pixelOriginY, _pixelScale);

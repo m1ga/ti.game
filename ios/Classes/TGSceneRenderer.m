@@ -32,7 +32,19 @@ static void orthoM(float *m, float left, float right, float bottom, float top,
 	m[15] = 1.0f;
 }
 
+// Indices refer only to this frame's sorted snapshot. The scratch buffer
+// never retains sprites or textures, and never goes to the GPU.
+typedef struct {
+	float x, y, width, height, opacity;
+} TGProjection;
+
+typedef struct {
+	NSUInteger index;
+	TGProjection quad;
+} TGMaskItem;
+
 @implementation TGSceneRenderer {
+	NSMutableData *_maskItems;
 	TGScene *_scene;
 	__weak TiProxy *_viewProxy; // fires 'resize', 'performance'
 	TGSpriteBatch *_batch;
@@ -107,30 +119,6 @@ static BOOL TGIsLightSource(TGBlendMode mode)
 	return mode == TGBlendModeLight || mode == TGBlendModeLightAccent;
 }
 
-- (BOOL)light:(TGSprite *)s inViewLeft:(float)left top:(float)top right:(float)right bottom:(float)bottom
-{
-	// Mask selection precedes beginWorld. The last pass can be a HUD or
-	// another camera with a different scroll offset and wrapping reference.
-	if (s.scrollFactor != 1.0f) {
-		[_batch setCameraTravelX:_scene.cameraX + _scene.shakeOffsetX y:_scene.cameraY + _scene.shakeOffsetY];
-	}
-	if (s.wrapWorldX) {
-		[_batch setWorldWrapX:_scene.worldWrapXEnabled minX:_scene.worldWrapMinX
-					 maxX:_scene.worldWrapMaxX referenceX:left + (right - left) * 0.5f];
-	}
-	return [self sprite:s inViewLeft:left top:top right:right bottom:bottom];
-}
-
-- (void)beginWorld:(float)left top:(float)top scale:(float)scale width:(float)visibleW
-{
-	[_batch begin:_projection screenProjection:_screenProjection
-		  originX:left originY:top screenScale:scale
-		  travelX:_scene.cameraX + _scene.shakeOffsetX
-		  travelY:_scene.cameraY + _scene.shakeOffsetY];
-	[_batch setWorldWrapX:_scene.worldWrapXEnabled minX:_scene.worldWrapMinX
-				 maxX:_scene.worldWrapMaxX referenceX:left + visibleW * 0.5f];
-}
-
 - (void)resetClock
 {
 	_lastFrameTime = 0;
@@ -203,12 +191,33 @@ static BOOL TGIsLightSource(TGBlendMode mode)
 		phaseStart = CACurrentMediaTime();
 	}
 	[_preparedSheets removeAllObjects];
+	// Mask preparation runs before begin. The last pass may have drawn a HUD.
+	float travelX = _scene.cameraX + _scene.shakeOffsetX;
+	float travelY = _scene.cameraY + _scene.shakeOffsetY;
+	[_batch setCameraTravelX:travelX y:travelY];
+	[_batch setWorldWrapX:_scene.worldWrapXEnabled minX:_scene.worldWrapMinX
+					 maxX:_scene.worldWrapMaxX referenceX:left + visibleW * 0.5f];
 	BOOL hasLight = NO;
+	NSUInteger maskCount = 0, index = 0;
+	NSUInteger capacity = _maskItems.length / sizeof(TGMaskItem);
+	TGMaskItem *items = _maskItems.mutableBytes;
 	for (TGSprite *s in sprites) {
 		[self ensureSheetLoadedOnce:s.sheet];
-		if (!hasLight && TGIsLightSource(s.blendMode) && [self light:s inViewLeft:left top:top right:right bottom:bottom]) {
-			hasLight = YES;
+		TGBlendMode mode = s.blendMode;
+		BOOL light = TGIsLightSource(mode);
+		if (light || mode == TGBlendModeLitCover) {
+			if (maskCount == capacity) {
+				capacity = MAX(32, capacity * 2);
+				if (!_maskItems) _maskItems = [NSMutableData data];
+				_maskItems.length = capacity * sizeof(TGMaskItem);
+				items = _maskItems.mutableBytes;
+			}
+			TGMaskItem *item = &items[maskCount++];
+			item->index = index;
+			item->quad = [self project:s left:left top:top right:right bottom:bottom];
+			if (light && item->quad.opacity > 0) hasLight = YES;
 		}
+		index++;
 	}
 	for (TGParticleEmitter *e in emitters) {
 		[self ensureSheetLoadedOnce:e.sheet];
@@ -224,8 +233,6 @@ static BOOL TGIsLightSource(TGBlendMode mode)
 		phaseStart = CACurrentMediaTime();
 	}
 
-	// Camera travel (position + shake, without the zoom-centering term)
-	// — the share of it that parallax sprites give back at draw time
 	int maskCalls = 0, maskSwitches = 0;
 	if (hasLight) {
 		NSUInteger mw = (_surfaceWidth + 3) / 4, mh = (_surfaceHeight + 3) / 4;
@@ -245,13 +252,13 @@ static BOOL TGIsLightSource(TGBlendMode mode)
 			id<MTLRenderCommandEncoder> lights = [command renderCommandEncoderWithDescriptor:mask];
 			if (!lights) return NO;
 			[_batch setRenderEncoder:lights];
-			[self beginWorld:left top:top scale:scale width:visibleW];
+			[_batch begin:_projection screenProjection:_screenProjection originX:left originY:top
+			  screenScale:scale travelX:travelX travelY:travelY];
 			_batch.maskPass = YES;
-			for (TGSprite *s in sprites) {
-				TGBlendMode mode = s.blendMode;
-				if ((TGIsLightSource(mode) || mode == TGBlendModeLitCover)
-						&& [self sprite:s inViewLeft:left top:top right:right bottom:bottom]) {
-					[_batch draw:s];
+			for (NSUInteger i = 0; i < maskCount; i++) {
+				TGProjection q = items[i].quad;
+				if (q.opacity > 0) {
+					[_batch draw:sprites[items[i].index] x:q.x y:q.y width:q.width height:q.height opacity:q.opacity];
 				}
 			}
 			[_batch end];
@@ -270,7 +277,8 @@ static BOOL TGIsLightSource(TGBlendMode mode)
 	id<MTLRenderCommandEncoder> encoder = [command renderCommandEncoderWithDescriptor:pass];
 	if (!encoder) return NO;
 	[_batch setRenderEncoder:encoder];
-	[self beginWorld:left top:top scale:scale width:visibleW];
+	[_batch begin:_projection screenProjection:_screenProjection originX:left originY:top
+			  screenScale:scale travelX:travelX travelY:travelY];
 	// Skid marks slot between background (zIndex <= 0, e.g. the track)
 	// and foreground sprites (the car), so they overlay the road but
 	// stay under whatever drives across them. Emitters merge into the
@@ -282,6 +290,8 @@ static BOOL TGIsLightSource(TGBlendMode mode)
 	NSUInteger nextRope = 0;
 	NSUInteger nextLayer = 0;
 	int visibleSprites = 0;
+	NSUInteger nextMask = 0;
+	index = 0;
 	for (TGSprite *s in sprites) {
 		while (nextLayer < layers.count && layers[nextLayer].zIndex <= s.zIndex) {
 			[layers[nextLayer++] draw:_batch viewLeft:left viewTop:top viewRight:right viewBottom:bottom];
@@ -296,10 +306,13 @@ static BOOL TGIsLightSource(TGBlendMode mode)
 		while (nextRope < ropes.count && ropes[nextRope].zIndex < s.zIndex) {
 			[ropes[nextRope++] draw:_batch];
 		}
-		if ([self sprite:s inViewLeft:left top:top right:right bottom:bottom]) {
+		TGProjection q = nextMask < maskCount && items[nextMask].index == index
+			? items[nextMask++].quad : [self project:s left:left top:top right:right bottom:bottom];
+		if (q.opacity > 0) {
 			visibleSprites++;
-			[_batch draw:s];
+			[_batch draw:s x:q.x y:q.y width:q.width height:q.height opacity:q.opacity];
 		}
+		index++;
 	}
 	if (!trailDrawn) {
 		[self drawSkidTrailLeft:left top:top right:right bottom:bottom];
@@ -446,7 +459,7 @@ static BOOL TGIsLightSource(TGBlendMode mode)
 }
 
 /**
- * View culling, twin of SceneRenderer.inView: YES when any part of the
+ * View culling, twin of SceneRenderer.project: return the geometry if any part of the
  * sprite can land inside the visible rect. A bounding circle around the
  * drawn anchor (parallax and world wrap applied, as the batcher draws it)
  * reaches the farthest corner, so rotation, negative scale and anchor
@@ -456,11 +469,14 @@ static BOOL TGIsLightSource(TGBlendMode mode)
  * screenFixed sprites are tested against the surface instead.
  * Conservative by design: a false positive only costs a quad.
  */
-- (BOOL)sprite:(TGSprite *)s inViewLeft:(float)left top:(float)top right:(float)right bottom:(float)bottom
+- (TGProjection)project:(TGSprite *)s left:(float)left top:(float)top right:(float)right bottom:(float)bottom
 {
-	if (!s.visible || !([s effectiveOpacity] > 0.0f)) return NO;
-	float w = [s drawWidth] * fabsf(s.scaleX);
-	float h = [s drawHeight] * fabsf(s.scaleY);
+	if (!s.visible) return (TGProjection){0};
+	float opacity = [s effectiveOpacity];
+	if (!(opacity > 0)) return (TGProjection){0};
+	float width = [s drawWidth], height = [s drawHeight];
+	float w = width * fabsf(s.scaleX);
+	float h = height * fabsf(s.scaleY);
 	float rx = MAX(s.anchorX, 1.0f - s.anchorX) * w;
 	float ry = MAX(s.anchorY, 1.0f - s.anchorY) * h;
 	float r = sqrtf(rx * rx + ry * ry) + MAX(0.0f, s.glowBlur) * 1.5f + 1.0f;
@@ -472,7 +488,8 @@ static BOOL TGIsLightSource(TGBlendMode mode)
 	}
 	float x = [_batch parallaxX:s];
 	float y = [_batch parallaxY:s];
-	return x + r >= left && x - r <= right && y + r >= top && y - r <= bottom;
+	if (!(x + r >= left && x - r <= right && y + r >= top && y - r <= bottom)) return (TGProjection){0};
+	return (TGProjection){ x, y, width, height, opacity };
 }
 
 - (void)drawSkidTrailLeft:(float)left top:(float)top right:(float)right bottom:(float)bottom

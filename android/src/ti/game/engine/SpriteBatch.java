@@ -449,8 +449,13 @@ public class SpriteBatch
 
 	public void draw(Sprite s)
 	{
+		draw(s, parallaxX(s), parallaxY(s), s.drawWidth(), s.drawHeight(), s.effectiveOpacity());
+	}
+
+	void draw(Sprite s, float x, float y, float w, float h, float opacity)
+	{
 		if (s instanceof TextSprite) {
-			drawText((TextSprite) s);
+			drawText((TextSprite) s, x, y, opacity);
 			return;
 		}
 		SpriteSheet sheet = s.sheet;
@@ -465,8 +470,6 @@ public class SpriteBatch
 		setBlendMode(s.blendMode);
 		ensureCapacity(sheet.textureId());
 
-		float w = s.drawWidth();
-		float h = s.drawHeight();
 		float ax = s.anchorX * w;
 		float ay = s.anchorY * h;
 		double rad = Math.toRadians(s.rotation);
@@ -474,9 +477,7 @@ public class SpriteBatch
 		float sin = (float) Math.sin(rad);
 		float sx = s.scaleX;
 		float sy = s.scaleY;
-		float alpha = Math.max(0f, Math.min(1f, s.effectiveOpacity()));
-		float x = parallaxX(s);
-		float y = parallaxY(s);
+		float alpha = Math.max(0f, Math.min(1f, opacity));
 		if (s.pixelSnap) {
 			x = snapToPixel(s, x, pixelOriginX);
 			y = snapToPixel(s, y, pixelOriginY);
@@ -625,7 +626,7 @@ public class SpriteBatch
 	 * font's texture, so a label is one batch run; the glow mask covers
 	 * the whole layout and the flash reuses the silhouette shader per glyph.
 	 */
-	private void drawText(TextSprite s)
+	private void drawText(TextSprite s, float x, float y, float opacity)
 	{
 		BitmapFont font = s.font;
 		if (font == null) {
@@ -650,9 +651,7 @@ public class SpriteBatch
 		float sin = (float) Math.sin(rad);
 		float sx = s.scaleX;
 		float sy = s.scaleY;
-		float alpha = Math.max(0f, Math.min(1f, s.effectiveOpacity()));
-		float x = parallaxX(s);
-		float y = parallaxY(s);
+		float alpha = Math.max(0f, Math.min(1f, opacity));
 		if (s.pixelSnap) {
 			x = snapToPixel(s, x, pixelOriginX);
 			y = snapToPixel(s, y, pixelOriginY);
