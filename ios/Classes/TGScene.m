@@ -994,21 +994,10 @@ typedef struct {
 	}
 	[self.skidTrail update:dt];
 	[self updateTimers:dt];
-	[self wrapSprites:list];
-	// Only tagged, visible sprites can be hit or block anything — the
-	// inner collision loops scan broadphase candidates from this list
-	[_tagged removeAllObjects];
-	for (TGSprite *s in list) {
-		if (s.collisionGroup != nil && s.visible) {
-			[_tagged addObject:s];
-		}
-	}
+	[self wrapAndCollectTagged:list];
 	[_broadphase rebuild:_tagged wrapWidth:[self worldWrapWidth]];
 	[self resolveSolids:list layers:layerList];
-	for (TGSprite *s in list) {
-		[s finishDamping];
-	}
-	[self applyAttachments:list];
+	[self finishMotionAndAttachments:list];
 	[self normalizeWrappedSprites:list];
 	[self checkCollisions:list];
 	if (dt > 0 && self.motionTrack) {
@@ -1344,16 +1333,19 @@ typedef struct {
 	self.shakeOffsetY = _shakeStrength * falloff * sinf(_shakeTime * 83.0f + 1.3f);
 }
 
-/** Asteroids-style edge wrap: leaving one side re-enters the opposite. */
-- (void)wrapSprites:(NSArray<TGSprite *> *)list
+/** Collect collision candidates in scene order during the edge-wrap pass. */
+- (void)wrapAndCollectTagged:(NSArray<TGSprite *> *)list
 {
+	[_tagged removeAllObjects];
 	float w = self.worldWidth;
 	float h = self.worldHeight;
-	if ((w <= 0.0f || h <= 0.0f) && !self.worldWrapXEnabled) {
-		return;
-	}
+	BOOL worldWrap = self.worldWrapXEnabled;
+	BOOL wrap = worldWrap || (w > 0.0f && h > 0.0f);
 	for (TGSprite *s in list) {
-		if (self.worldWrapXEnabled && s.wrapWorldX && !s.screenFixed) {
+		// The broadphase reads positions only once wrapping is complete.
+		if (s.collisionGroup != nil && s.visible) [_tagged addObject:s];
+		if (!wrap) continue;
+		if (worldWrap && s.wrapWorldX && !s.screenFixed) {
 			s.x = [self normalizeWorldX:s.x];
 			if (s.wrapAround && h > 0.0f) {
 				float marginY = [s drawHeight] * fabsf(s.scaleY) / 2.0f;
@@ -2905,9 +2897,11 @@ static BOOL TGRectTouchesObb(float minX, float minY, float maxX, float maxY, con
  * (re-applying a parent is harmless, placement is absolute) and the
  * depth cap breaks accidental cycles.
  */
-- (void)applyAttachments:(NSArray<TGSprite *> *)list
+- (void)finishMotionAndAttachments:(NSArray<TGSprite *> *)list
 {
 	for (TGSprite *s in list) {
+		// Attachments read pose and opacity. Damping only changes velocity.
+		[s finishDamping];
 		if (s.attachTarget != nil) {
 			[self applyAttachment:s depth:0];
 		}

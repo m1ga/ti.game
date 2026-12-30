@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Compile real solid sweeps; preserve tangential motion at float-sized contacts.
-Only tile lookup and sprite geometry are stubbed. Both native twins execute.
+The single wall is always a candidate. Tile lookup and sprite geometry are stubbed. Both native twins execute.
 Run: python3 tests/test_resting_sweep.py
 """
 from pathlib import Path
@@ -15,6 +15,13 @@ def run():
     java=fixture.JAVA[:fixture.JAVA.index(' int checks,failures;')]
     java=java.replace('public class SweepCheck {','import java.util.*;\npublic class SweepCheck {\n List<Sprite> tagged=new ArrayList<>(); static class TileLayer{}\n float periodicOffsetX(Sprite a,Sprite b){return 0;}\n float sweepAgainstTiles(Sprite s,List<TileLayer> l,Set<String> g,float cx,float cy,float dx,float dy,float hw,float hh){return 1;}')
     java=java.replace('static class Sprite {','static class Sprite {\n static final int SOLID_BLOCK=0; int solidMode; boolean visible=true,oneWay; String collisionGroup="wall"; float velocityY;')
+    # The broadphase has its own tests. Supply the same one-wall list to both sweeps.
+    java=java.replace(' static class TileLayer{}', '''
+ static class TileLayer{}
+ class Candidates {
+  List<Sprite> query(Sprite s,float x0,float y0,float x1,float y1){return tagged;}
+ }
+ final Candidates broadphase=new Candidates();''')
     java+=r'''
  int checks,failures;
  void check(float startX,float startY,float dx,float dy,float hx,float hy,boolean rest,String name){
@@ -31,10 +38,19 @@ def run():
     objc=objc.replace('#import <math.h>','#import <math.h>\n#import <float.h>\n#define TGSolidBlock 0\n@interface TGTileLayer:NSObject @end')
     objc=objc.replace('@property BOOL circleHitbox,obbHitbox;','@property BOOL circleHitbox,obbHitbox,visible,oneWay;\n@property int solidMode;\n@property NSString *collisionGroup;\n@property float velocityY;')
     objc=objc.replace('@implementation TGScene\n','@implementation TGScene\n- (float)periodicOffsetFrom:(TGSprite *)a to:(TGSprite *)b{return 0;}\n- (float)sweepAgainstTiles:(TGSprite *)s layers:(NSArray *)l groups:(NSSet *)g cx:(float)x cy:(float)y dx:(float)dx dy:(float)dy hw:(float)hw hh:(float)hh{return 1;}\n')
+    objc=objc.replace('@interface TGScene:NSObject {', '''
+@interface Candidates:NSObject
+@property NSArray *walls;
+@end
+@implementation Candidates
+- (NSArray *)query:(TGSprite *)sprite minX:(float)x0 minY:(float)y0 maxX:(float)x1 maxY:(float)y1{return self.walls;}
+@end
+@interface TGScene:NSObject { @public Candidates *_broadphase;''')
     objc+=r'''
 static int checks,failures;
 static void check(TGScene *t,float x,float y,float dx,float dy,float hx,float hy,BOOL rest,const char *name){
  TGSprite *wall=sprite(1,0,0,0,hx,hy,0,0,0),*s=sprite(1,x+dx,y+dy,0,1,1,0,dx,dy);wall.visible=YES;wall.collisionGroup=@"wall";s.velocityY=dy;
+ t->_broadphase=[Candidates new];t->_broadphase.walls=@[wall];
  float endX=s.x,endY=s.y;[t sweepAgainstSolids:s inList:@[wall] layers:@[] groups:[NSSet setWithObject:@"wall"]];checks++;
  BOOL unchanged=fabsf(s.x-endX)<.0001f&&fabsf(s.y-endY)<.0001f;
  if(unchanged!=rest){failures++;fprintf(stderr,"FAIL Obj-C %s end=%f,%f\n",name,s.x,s.y);}
