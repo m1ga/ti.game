@@ -55,7 +55,7 @@ def run():
 '''
     java=java.replace('UPDATE',extract('android/src/ti/game/engine/Sprite.java','public void update(float dt)')).replace('CAR',extract('android/src/ti/game/engine/Sprite.java','private void updateCar(float dt)')).replace('FINISH',extract('android/src/ti/game/engine/Sprite.java','void finishDamping('))
     objc=fixture.OBJC
-    start=objc.index('@interface TGPath:');end=objc.index('@interface TGSprite:',start)
+    start=objc.index('@interface TGPath:');end=objc.index('@interface TGCarDynamics',start)
     objc=objc[:start]+'#import "TGPath.h"\n'+objc[end:]
     objc=objc.replace('@implementation TGScene\n- (float)nearestWorldX:(float)x reference:(float)reference{return x;}\n@end','@implementation TGScene\n- (float)worldWrapWidth{return 1000;}\n'+extract('ios/Classes/TGScene.m','- (float)nearestWorldX:')+'\n@end')
     start=objc.index('int main(void)')

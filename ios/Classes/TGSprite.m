@@ -31,6 +31,9 @@ static const NSTimeInterval TGImpactTimeEpsilon = 1e-9;
 }
 @end
 
+@implementation TGCarDynamics
+@end
+
 @implementation TGSprite {
 	// Applied acceleration for the post-contact damping decision; render thread only.
 	float _driveX, _driveY, _driveTolerance;
@@ -98,6 +101,7 @@ static const NSTimeInterval TGImpactTimeEpsilon = 1e-9;
 		_hitboxScaleX = 1.0f;
 		_hitboxScaleY = 1.0f;
 		_scrollFactor = 1.0f;
+		_steeringResponse = 90;
 		_enginePower = 600.0f;
 		_maxSpeed = 500.0f;
 		_mass = 1.0f;
@@ -490,12 +494,207 @@ static double TGCorneringTraction(double load)
 	return (1.0 - margin * margin / (4.0 * transition)) / load;
 }
 
+// Integrate body motion and wheel slip together at up to 1/120 s per step.
+- (void)updateDynamicCar:(float)dt state:(TGCarDynamics *)d
+{
+	// Snapshot inputs once. Only the physics thread integrates the wheel and steering.
+	double heading = self.rotation * M_PI / 180;
+	double vx = self.velocityX, vy = self.velocityY;
+	double top = fmax(0, self.maxSpeed), base = self.wheelbase;
+	double sideLimit = self.maxLateralAcceleration;
+	if (sideLimit <= 0) sideLimit = 600;
+	double driveLimit = self.maxLongitudinalAcceleration;
+	if (driveLimit <= 0) driveLimit = sideLimit;
+	double response = self.steeringResponse * .001, assist = self.counterSteerAssist;
+	double command = fmax(-1, fmin(1, self.throttle));
+	double motor = command * self.enginePower, brake = self.brakePower;
+	double pedal = motor;
+	double input = fmax(-1, fmin(1, self.steering)), rate = self.turnRate * M_PI / 180;
+	double lock = fmin(89, self.maxSteeringAngle) * M_PI / 180;
+	double recovery = fmax(0, self.grip), rolling = fmax(0, self.drag);
+	BOOL control = self.tractionControl;
+	NSArray<NSNumber *> *w = self.wheelContacts;
+	double steer = d.actualSteering, yawBias = d->yawBias, excess = d->excess;
+	double fx = sin(heading), fy = -cos(heading);
+	double u = vx * fx + vy * fy, v = vy * fx - vx * fy;
+	double ax = 0, usage = 0, slip = 0;
+	BOOL active = NO, spinning = NO;
+	int count = (int)fmax(1, ceil(dt * 120.0 - 1e-5));
+	double h = dt / count;
+	// Contact weights and time constants stay fixed across physics substeps.
+	double wheel[16];
+	double driveCapacity = driveLimit, brakeCapacity = driveLimit, loss = rolling;
+	if (w != nil) {
+		driveCapacity = brakeCapacity = loss = 0;
+		for (int k = 0; k < 16; k += 4) {
+			wheel[k] = driveLimit * w[k].doubleValue;
+			wheel[k + 1] = driveLimit * w[k + 1].doubleValue;
+			wheel[k + 2] = sideLimit * w[k + 2].doubleValue;
+			wheel[k + 3] = w[k + 3].doubleValue;
+			driveCapacity += .25 * wheel[k];
+			brakeCapacity += .25 * wheel[k + 1];
+			loss += .25 * wheel[k + 3];
+		}
+	}
+	double steerBlend = response > 0 ? 1 - exp(-h / response) : 1;
+	double rollingFactor = exp(-loss * h);
+	double slipBlend = 1 - exp(-24 * h);
+	for (int step = 0; step < count; step++) {
+		double speed = hypot(u, v);
+		double correction = atan2(v, fmax(15, fabs(u))) * u / fmax(15, speed);
+		// Leave ordinary cornering slip alone. Blend in countersteer
+		// from about 7 to 14 degrees instead of opposing every turn.
+		double blend = fmin(1, fmax(0, (fabs(correction) - .12) / .12));
+		double target = fmax(-1, fmin(1, input + assist * blend * correction / fmax(.1, lock)));
+		steer += (target - steer) * steerBlend;
+		double yaw = base > 0 ? u * tan(steer * lock) / base
+			: rate * steer * fmax(-1, fmin(1, u / fmax(1, top * .25)));
+		// Split tire slip between chassis yaw and lateral force. Preserve
+		// slow steering and let the friction ellipse take over at high load.
+		// At steady speed, grip * lateral velocity balances this offset.
+		double offset = 0;
+		if (base > 0 && u > 0 && yaw != 0) {
+			double speedShare = fmin(1, u * u / fmax(1, 2 * sideLimit * base));
+			double loadRatio = u * yaw / sideLimit;
+			double rateLimit = .22 * recovery;
+			double slipRate = fmax(-rateLimit, fmin(rateLimit, .8 * speedShare * yaw));
+			offset = .5 * slipRate / (1 + 2 * loadRatio * loadRatio);
+		}
+		double demand = u * (yaw - offset) - recovery * v;
+		// A held brake becomes reverse drive only after crossing rest.
+		BOOL braking = command * u < 0;
+		pedal = braking && brake > 0 ? command * brake : motor;
+		int channel = braking ? 1 : 0;
+		double capacity = braking ? brakeCapacity : driveCapacity;
+		// Rolling branch: static traction takes the request up to the peak.
+		// Beyond it, integrate excess wheel speed with equivalent inertia and
+		// a rev limiter. A regularized denominator also works at standstill.
+		double direction = pedal < 0 ? -1 : 1;
+		double request = fabs(pedal);
+		double scale = fmax(12, fabs(u));
+		double peak = .12, residual = .75;
+		active = control && !braking && request > 0 && (request > capacity || fabs(excess) > peak * scale);
+		if (active) request = fmin(request, capacity);
+		if (excess * pedal <= 0 || (active && fabs(excess) > peak * scale)) excess *= exp(-32 * h);
+		double over = fmax(0, fabs(excess) / scale - peak);
+		double mu = residual + (1 - residual) / (1 + 5 * over);
+		double transmitted = fmin(request, capacity * mu);
+		if (request > capacity || (over > 0 && request > transmitted)) {
+			excess += direction * (request - transmitted) * h * 3;
+		} else {
+			double equilibrium = direction * peak * scale * request / fmax(.001, capacity);
+			excess += (equilibrium - excess) * slipBlend;
+		}
+		double margin = braking ? fabs(u) : fmax(0, top - fabs(u));
+		excess = fmax(-margin, fmin(margin, excess));
+		// Equal quarter loads. Project each requested pair onto its own
+		// friction ellipse before summing force and moment about the center.
+		double ay = 0, moment = 0;
+		ax = 0;
+		usage = 0;
+		for (int k = 0; k < 16; k += 4) {
+			double cx = w == nil ? driveLimit : wheel[k + channel];
+			double cy = w == nil ? sideLimit : wheel[k + 2];
+			double dragAtWheel = w == nil ? rolling : wheel[k + 3];
+			double x = capacity > 0 ? direction * transmitted * cx / capacity : 0;
+			double y = cy > 0 ? demand : 0;
+			double load = hypot(cx > 0 ? x / cx : 0, cy > 0 ? y / cy : 0);
+			double factor = 1 / fmax(1, load);
+			x *= factor;
+			y *= factor;
+			usage += .25 * fmin(1, load);
+			ax += .25 * x;
+			ay += .25 * y;
+			moment += ((k & 4) == 0 ? .35 : -.35) * (x - dragAtWheel * u)
+				+ (k < 8 ? .5 : -.5) * y;
+		}
+		// Resolve a brake-to-reverse crossing with the remaining fraction.
+		double next = u + ax * h;
+		if (braking && u * next < 0) {
+			double rest = h + u / ax;
+			double reverse = driveLimit;
+			if (w != nil) reverse *= .25 * (w[0].doubleValue + w[4].doubleValue + w[8].doubleValue + w[12].doubleValue);
+			double ratio = fmin(1, fabs(ay / sideLimit));
+			next = direction * fmin(fabs(motor), reverse) * rest * sqrt(1 - ratio * ratio);
+			excess = 0;
+		}
+		// Cornering can reduce delivered torque even below the straight-line
+		// limit. TCS also suppresses the resulting wheel overspeed here.
+		if (control && !braking && request > fabs(ax) + 1e-6) active = YES;
+		if (!braking && !control && request > fabs(ax) && capacity >= request) {
+			excess += direction * (request - fabs(ax)) * h * 3;
+			excess = fmax(-margin, fmin(margin, excess));
+		}
+		u = fmax(-top * .4, next * rollingFactor);
+		// Rotate momentum rather than adding centripetal energy. A sideways
+		// impact at rest instead dissipates lateral speed through friction.
+		speed = hypot(u, v);
+		double turn = 0;
+		if (fabs(u) > .001 && speed > .001) {
+			turn = fmin(1, fabs(u) / fmax(.001, fabs(ay * h))) * ay * h / speed * (u < 0 ? -1 : 1);
+			if (yaw == 0 && fabs(turn) > fabs(atan2(v, fabs(u)))) turn = atan2(-v, fabs(u)) * (u < 0 ? -1 : 1);
+		} else {
+			v += fmax(-fabs(v), fmin(fabs(v), ay * h));
+		}
+		double supported = fabs(demand) > .001 ? fmin(1, fabs(ay / demand)) : 1;
+		yawBias = base > 0 ? fmax(-5, fmin(5, (yawBias + moment * h / base) / (1 + (1.1 + recovery) * h))) : 0;
+		double body = ((yaw + offset) * sqrt(supported) + yawBias) * h;
+		heading += body;
+		double delta = body - turn;
+		double old = u;
+		u = u * cos(delta) + v * sin(delta);
+		v = v * cos(delta) - old * sin(delta);
+		speed = hypot(u, v);
+		if (speed > top) {
+			u *= top / speed;
+			v *= top / speed;
+		}
+		u = fmax(-top * .4, u);
+	}
+	excess = fmax(-top - u, fmin(top - u, excess));
+	slip = fmin(1, fabs(excess) / fmax(12, fabs(u)));
+	spinning = slip > .125 && excess * pedal > 0 && pedal * u >= 0;
+	d->yawBias = yawBias;
+	d->excess = excess;
+	d.forwardSpeed = (float)u;
+	d.lateralSpeed = (float)v;
+	d.wheelSpeed = (float)(u + excess);
+	d.wheelSlip = (float)slip;
+	d.driftAngle = (float)(atan2(v, fmax(.001, fabs(u))) * 180 / M_PI);
+	d.tractionUsage = (float)usage;
+	d.effectiveAcceleration = (float)ax;
+	d.actualSteering = (float)steer;
+	d.wheelSpinning = spinning;
+	d.tractionControlActive = active;
+	fx = sin(heading);
+	fy = -cos(heading);
+	self.rotation = (float)(heading * 180 / M_PI);
+	self.velocityX = (float)(fx * u - fy * v);
+	self.velocityY = (float)(fy * u + fx * v);
+	_driveX += (float)(fx * ax);
+	_driveY += (float)(fy * ax);
+	_driveTolerance += (float)fabs(ax);
+
+	NSArray *gears = self.gearSpeeds;
+	if (gears) [self updateGears:(float)u speeds:gears];
+	float threshold = self.skidThreshold > 0 ? self.skidThreshold : fmaxf(.001f, self.maxSpeed * .2f);
+	self.drifting = fabs(v) > threshold;
+	if (self.skidMarks) [self emitSkidMarksFwdX:(float)fx fwdY:(float)fy rightX:(float)-fy rightY:(float)fx
+			vLateral:spinning ? threshold * 2 : (float)v threshold:threshold];
+}
+
 /**
  * Arcade top-down car model — see the Android twin for the full physics
  * commentary. Finite lateral grip is what makes the car drift.
  */
 - (void)updateCar:(float)dt
 {
+	TGCarDynamics *dynamic = self.dynamics;
+	if (dynamic) {
+		_contactYaw = 0;
+		[self updateDynamicCar:dt state:dynamic];
+		return;
+	}
 	float rad = self.rotation * (float)M_PI / 180.0f;
 	float fwdX = sinf(rad);
 	float fwdY = -cosf(rad);
@@ -668,7 +867,7 @@ static double TGCorneringTraction(double load)
 				 vLateral:(float)vLateral threshold:(float)threshold
 {
 	TGScene *sc = self.scene;
-	if (!self.drifting || sc == nil) {
+	if ((!self.drifting && fabsf(vLateral) <= threshold) || sc == nil) {
 		_skidActive = NO; // break the ribbon so no segment bridges the gap
 		return;
 	}

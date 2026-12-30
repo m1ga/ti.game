@@ -751,6 +751,73 @@ Notes:
   `raycast()` and `findPath()` queries, particles, ropes and skid trails do not
   repeat periodically. `worldwrap.js` is the end-to-end playground.
 
+### Dynamic tire model
+
+Existing games use `carPhysics: 'classic'`. Opt in on individual sprites.
+Both models accept the same throttle and steering controls. Switching models
+discards wheel and steering history while preserving chassis velocity.
+Disabling carMode clears dynamic state. Create a new sprite or cycle carMode
+when restarting a race from rest.
+
+```js
+var car = Game.createSprite({
+	sheet: carSheet, carMode: true, carPhysics: 'dynamic',
+	enginePower: 800, maxSpeed: 1000, drag: 0, grip: 4,
+	wheelbase: 32, maxSteeringAngle: 23, maxLateralAcceleration: 410,
+	throttle: 1, steering: 0, skidMarks: true
+});
+gameView.add(car);
+// Compare a second launch with traction control enabled.
+car.tractionControl = true;
+```
+
+| Optional sprite property | Default | Meaning |
+|---|---|---|
+| carPhysics | classic | classic or dynamic |
+| brakePower | 0 | Optional deceleration in px/s² at full opposing throttle. Zero uses enginePower. Once stopped, the motor drives in the requested direction. |
+| maxLongitudinalAcceleration | 0 | Tire acceleration capacity in px/s². Zero follows the lateral limit. Dynamic uses 600 px/s² if the lateral limit is also zero. |
+| steeringResponse | 90 | Steering time constant in ms. Zero responds instantly. |
+| tractionControl | false | Control excess wheel speed under acceleration, including in turns. Brakes remain manual. |
+| counterSteerAssist | 0 | Correct larger slides, from 0 (manual) to 1. Correction fades in between approximately 7 and 14 degrees of forward sideslip. |
+
+The dynamic integrator uses substeps of at most 1/120 s. Each contact shares
+its capacity between acceleration or braking and cornering. Normalized
+longitudinal and lateral accelerations must have a combined length of at most
+one. Full throttle can widen a turn. Ease off to recover lateral authority.
+Steering uses wheelbase geometry or turnRate when wheelbase is zero.
+With a positive wheelbase, forward motion gradually develops sideslip
+even below saturation. The difference between body heading and travel
+direction depends on speed, lateral demand and grip. The latter also
+controls how quickly lateral motion settles after you release the wheel.
+
+Use the same 16 wheelContacts entries in FL, FR, RL, RR order. In dynamic
+mode drive, brake and lateral multiply **capacity**. Rolling resistance
+replaces drag. For example, use [0.78, 0.67, 0.68, 0.64] for each wet patch.
+Four equal loads share one equivalent driven wheel speed. Contact differences
+produce yaw. The model approximates tire slip, with peak grip near 12% slip
+and sliding grip approaching 75%. It omits suspension, drivetrain gearing,
+load transfer and ABS. Speeds are world pixels per second.
+
+Read-only dynamic telemetry is zero or false outside dynamic carMode.
+Poll on a HUD timer. All force integration runs on the native render thread.
+
+| Fields | Units and interpretation |
+|---|---|
+| forwardSpeed, lateralSpeed | Signed chassis components in px/s at the end of the car step, before external forces and collisions |
+| wheelSpeed, wheelSlip | Equivalent peripheral speed in px/s and absolute normalized longitudinal slip (0–1) |
+| driftAngle | Signed sideways deviation in degrees relative to the forward or reverse axis |
+| actualSteering | Filtered steering in −1…1 |
+| effectiveAcceleration | Signed tire drive/braking acceleration in px/s² before rolling drag, damping and speed caps |
+| tractionUsage | Average normalized contact utilization (0–1) |
+| wheelSpinning, tractionControlActive | Driven wheelspin and traction control intervention, including combined acceleration and steering demand. Coasting and braking leave TCS inactive. |
+
+A car can leave marks from wheelspin while drifting is false. Gear and RPM
+gauges keep their original chassis-speed semantics. A game can blend extra
+engine revs and tire sound from wheelSpinning, wheelSlip and lateralSpeed.
+Open **Racing** and **Racing (Dynamic)** to compare the same course, car
+and controls. In the dynamic demo, hold GAS from rest and watch the SLIP
+percentage beside the RPM gauge. Ease off as you turn to regain grip.
+
 ### Detect hits and score
 
 Tag obstacles with a `collisionGroup` and set
@@ -1742,6 +1809,8 @@ device test as well.
 | `debug` | Draw this sprite's collision shapes and anchor |
 
 #### Car physics
+
+See the [optional dynamic tire model](#dynamic-tire-model) for wheel slip, braking, driver assists and telemetry.
 
 | Property | Description |
 |---|---|

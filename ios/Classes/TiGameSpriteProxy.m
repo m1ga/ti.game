@@ -582,10 +582,82 @@ static NSSet<NSString *> *toGroupSet(id value)
 
 #pragma mark Car physics (top-down driving)
 
+- (NSString *)carPhysics { return self.sprite.dynamics ? @"dynamic" : @"classic"; }
+
+- (void)setCarPhysics:(id)value
+{
+	if ([value isEqual:@"dynamic"] && !self.sprite.dynamics) self.sprite.dynamics = [TGCarDynamics new];
+	if ([value isEqual:@"classic"]) self.sprite.dynamics = nil;
+}
+
+- (NSNumber *)maxLongitudinalAcceleration { return @(self.sprite.maxLongitudinalAcceleration); }
+
+- (void)setMaxLongitudinalAcceleration:(id)value
+{
+	if (![value isKindOfClass:[NSNumber class]] || CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID()) return;
+	float n = [value floatValue];
+	if (isfinite(n) && n >= 0) self.sprite.maxLongitudinalAcceleration = n;
+}
+
+- (NSNumber *)brakePower { return @(self.sprite.brakePower); }
+
+- (void)setBrakePower:(id)value
+{
+	if (![value isKindOfClass:[NSNumber class]] || CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID()) return;
+	float n = [value floatValue];
+	if (isfinite(n) && n >= 0) self.sprite.brakePower = n;
+}
+
+- (NSNumber *)steeringResponse { return @(self.sprite.steeringResponse); }
+
+- (void)setSteeringResponse:(id)value
+{
+	if (![value isKindOfClass:[NSNumber class]] || CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID()) return;
+	float n = [value floatValue];
+	if (isfinite(n) && n >= 0) self.sprite.steeringResponse = n;
+}
+
+- (NSNumber *)tractionControl { return @(self.sprite.tractionControl); }
+
+- (void)setTractionControl:(id)value
+{
+	self.sprite.tractionControl = [TiUtils boolValue:value def:NO];
+}
+
+- (NSNumber *)counterSteerAssist { return @(self.sprite.counterSteerAssist); }
+
+- (void)setCounterSteerAssist:(id)value
+{
+	if (![value isKindOfClass:[NSNumber class]] || CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID()) return;
+	float n = [value floatValue];
+	if (isfinite(n) && n >= 0 && n <= 1) self.sprite.counterSteerAssist = n;
+}
+
+- (NSNumber *)forwardSpeed { return @(self.sprite.carMode ? self.sprite.dynamics.forwardSpeed : 0); }
+
+- (NSNumber *)lateralSpeed { return @(self.sprite.carMode ? self.sprite.dynamics.lateralSpeed : 0); }
+
+- (NSNumber *)wheelSpeed { return @(self.sprite.carMode ? self.sprite.dynamics.wheelSpeed : 0); }
+
+- (NSNumber *)wheelSlip { return @(self.sprite.carMode ? self.sprite.dynamics.wheelSlip : 0); }
+
+- (NSNumber *)driftAngle { return @(self.sprite.carMode ? self.sprite.dynamics.driftAngle : 0); }
+
+- (NSNumber *)tractionUsage { return @(self.sprite.carMode ? self.sprite.dynamics.tractionUsage : 0); }
+
+- (NSNumber *)effectiveAcceleration { return @(self.sprite.carMode ? self.sprite.dynamics.effectiveAcceleration : 0); }
+
+- (NSNumber *)actualSteering { return @(self.sprite.carMode ? self.sprite.dynamics.actualSteering : 0); }
+
+- (NSNumber *)wheelSpinning { return @(self.sprite.carMode ? self.sprite.dynamics.wheelSpinning : 0); }
+
+- (NSNumber *)tractionControlActive { return @(self.sprite.carMode ? self.sprite.dynamics.tractionControlActive : 0); }
+
 - (void)setCarMode:(id)value
 {
 	self.sprite.carMode = [TiUtils boolValue:value def:NO];
 	if (!self.sprite.carMode) {
+		if (self.sprite.dynamics) self.sprite.dynamics = [TGCarDynamics new];
 		self.sprite.gear = 0;
 		self.sprite.engineRpm = self.sprite.gearSpeeds ? 900 : 0;
 	}

@@ -5,7 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
 
-function demo(example = '/racing-advanced', osname = 'android') {
+function demo(example = '/racing-advanced', osname = 'android', physics, width = 512) {
 	const children = [], timers = new Map();
 	const item = props => {
 		const node = Object.assign(new EventEmitter(), props);
@@ -42,7 +42,7 @@ function demo(example = '/racing-advanced', osname = 'android') {
 	};
 	const Ti = { App: app, Platform: { osname }, UI: {
 		createAnimation: opts => opts,
-		createWindow: () => win, createLabel: item, createView: item, createImageView: item, createMatrix2D: opts => opts
+		createWindow: props => Object.assign(win, props), createLabel: item, createView: item, createImageView: item, createMatrix2D: opts => opts
 	} };
 	function load(id) {
 		if (id === 'ti.game') return game;
@@ -55,13 +55,13 @@ function demo(example = '/racing-advanced', osname = 'android') {
 		}, { filename: source });
 		return module.exports;
 	}
-	load(example)();
+	load(example)(physics);
 	function resize(width, height) {
 		view.rect = { width, height };
 		view.emit('resize', { width: width * 2, height: height * 2 });
 	}
 	// Racing reserves 130 dp below the track. Use a 1024 × 1024 reference for its car tuning.
-	if (example === '/racing') resize(512, 642);
+	if (example === '/racing') resize(width, 642);
 	else resize(360, 680);
 	const car = children.find(n => n.carMode);
 	const get = key => children.find(n => n.accessibilityLabel === key || (n.text === key && n.touchEnabled !== false))
@@ -72,6 +72,41 @@ function demo(example = '/racing-advanced', osname = 'android') {
 	}
 	return { car, view, win, app, get, tick, resize, timers, children, sounds };
 }
+
+test('Racing uses the same course and controls for both tire models', () => {
+	const classic = demo('/racing');
+	const dynamic = demo('/racing', 'android', 'dynamic');
+	assert.equal(classic.win.title, 'demo_racing');
+	assert.equal(dynamic.win.title, 'demo_racing_dynamic');
+	assert.equal(classic.car.carPhysics, 'classic');
+	assert.equal(dynamic.car.carPhysics, 'dynamic');
+	for (const key of ['width', 'height', 'wheelbase', 'maxSpeed', 'enginePower', 'x', 'y']) {
+		assert.equal(dynamic.car[key], classic.car[key], key);
+	}
+	dynamic.car.gear = 2;
+	dynamic.car.wheelSlip = 0.347;
+	dynamic.timers.get(100)();
+	assert.ok(dynamic.get('ra_gear_slip 2 900 35'));
+	assert.ok(classic.get('ra_gear 0 900'));
+});
+
+test('both Racing modes leave separate touch areas for steering and braking', () => {
+	for (const width of [320, 360, 390, 512]) {
+		for (const mode of ['classic', 'dynamic']) {
+			const { get } = demo('/racing', 'android', mode, width);
+			let end = 0;
+			for (const key of ['◀', '▶', 'BRK', 'GAS']) {
+				const button = get(key);
+				const size = parseFloat(button.width);
+				const start = button.left ? parseFloat(button.left) : width - parseFloat(button.right) - size;
+				assert.ok(start - end >= 8, key);
+				assert.ok(size >= 70 && size <= 80);
+				end = start + size;
+			}
+			assert.ok(width - end >= 8);
+		}
+	}
+});
 
 test('Racing (Advanced) keeps Racing speed and controls with wider turns and faster slip recovery', () => {
 	const basic = demo('/racing');

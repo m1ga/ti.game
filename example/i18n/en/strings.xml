@@ -37,6 +37,7 @@
 	<string name="motion_done">Drag again or tap Replay</string>
 	<string name="motion_error">Could not record. Try again</string>
 	<string name="motion_cross">Ghost · crossed center at %d ms</string>
+	<string name="demo_racing_dynamic">Racing (Dynamic)</string>
 	<string name="demo_racing">Racing</string>
 	<string name="ra_title">Racing (Advanced)</string>
 	<string name="ra_close_view">Closer</string>
@@ -63,6 +64,7 @@
 	<string name="ra_grass">Grass</string>
 	<string name="ra_drift">Drift</string>
 	<string name="ra_speed">%d px/s</string>
+	<string name="ra_gear_slip">G%1$d   %2$d RPM   SLIP %3$d%%</string>
 	<string name="ra_gear">G%1$d   %2$d RPM</string>
 	<string name="ra_percent">%d%%</string>
 	<string name="ra_charge">Turbo %d%%</string>

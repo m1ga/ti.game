@@ -357,6 +357,27 @@ public class Sprite
 	// the controls; everything else runs natively per frame. Rotation 0 =
 	// facing up. Lateral grip lower than infinite = the car drifts when
 	// cornering fast.
+	public static final class Dynamics
+	{
+		private double excess, yawBias;
+		private final double[] wheelForces = new double[16];
+		public volatile float forwardSpeed;
+		public volatile float lateralSpeed;
+		public volatile float wheelSpeed;
+		public volatile float wheelSlip;
+		public volatile float driftAngle;
+		public volatile float tractionUsage;
+		public volatile float effectiveAcceleration;
+		public volatile float actualSteering;
+		public volatile boolean wheelSpinning;
+		public volatile boolean tractionControlActive;
+	}
+	public volatile Dynamics dynamics;
+	public volatile float maxLongitudinalAcceleration;
+	public volatile float brakePower;
+	public volatile float steeringResponse = 90f;
+	public volatile boolean tractionControl;
+	public volatile float counterSteerAssist;
 	public volatile boolean carMode = false;
 	public volatile float[] wheelContacts;
 	private float contactYaw;
@@ -795,6 +816,195 @@ public class Sprite
 		return (1.0 - margin * margin / (4.0 * transition)) / load;
 	}
 
+	// Integrate body motion and wheel slip together at up to 1/120 s per step.
+	private void updateDynamicCar(float dt, Dynamics d)
+	{
+		// Snapshot inputs once. Only the physics thread integrates the wheel and steering.
+		double heading = rotation * Math.PI / 180;
+		double vx = velocityX, vy = velocityY;
+		double top = Math.max(0, maxSpeed), base = wheelbase;
+		double sideLimit = maxLateralAcceleration;
+		if (sideLimit <= 0) sideLimit = 600;
+		double driveLimit = maxLongitudinalAcceleration;
+		if (driveLimit <= 0) driveLimit = sideLimit;
+		double response = steeringResponse * .001, assist = counterSteerAssist;
+		double command = Math.max(-1, Math.min(1, throttle));
+		double motor = command * enginePower, brake = brakePower;
+		double pedal = motor;
+		double input = Math.max(-1, Math.min(1, steering)), rate = turnRate * Math.PI / 180;
+		double lock = Math.min(89, maxSteeringAngle) * Math.PI / 180;
+		double recovery = Math.max(0, grip), rolling = Math.max(0, drag);
+		boolean control = tractionControl;
+		float[] w = wheelContacts;
+		double steer = d.actualSteering, yawBias = d.yawBias, excess = d.excess;
+		double fx = Math.sin(heading), fy = -Math.cos(heading);
+		double u = vx * fx + vy * fy, v = vy * fx - vx * fy;
+		double ax = 0, usage = 0, slip = 0;
+		boolean active = false, spinning = false;
+		int count = (int)Math.max(1, Math.ceil(dt * 120.0 - 1e-5));
+		double h = dt / count;
+		// Contact weights and time constants stay fixed across physics substeps.
+		double[] wheel = d.wheelForces;
+		double driveCapacity = driveLimit, brakeCapacity = driveLimit, loss = rolling;
+		if (w != null) {
+			driveCapacity = brakeCapacity = loss = 0;
+			for (int k = 0; k < 16; k += 4) {
+				wheel[k] = driveLimit * w[k];
+				wheel[k + 1] = driveLimit * w[k + 1];
+				wheel[k + 2] = sideLimit * w[k + 2];
+				wheel[k + 3] = w[k + 3];
+				driveCapacity += .25 * wheel[k];
+				brakeCapacity += .25 * wheel[k + 1];
+				loss += .25 * wheel[k + 3];
+			}
+		}
+		double steerBlend = response > 0 ? 1 - Math.exp(-h / response) : 1;
+		double rollingFactor = Math.exp(-loss * h);
+		double slipBlend = 1 - Math.exp(-24 * h);
+		for (int step = 0; step < count; step++) {
+			double speed = Math.hypot(u, v);
+			double correction = Math.atan2(v, Math.max(15, Math.abs(u))) * u / Math.max(15, speed);
+			// Leave ordinary cornering slip alone. Blend in countersteer
+			// from about 7 to 14 degrees instead of opposing every turn.
+			double blend = Math.min(1, Math.max(0, (Math.abs(correction) - .12) / .12));
+			double target = Math.max(-1, Math.min(1, input + assist * blend * correction / Math.max(.1, lock)));
+			steer += (target - steer) * steerBlend;
+			double yaw = base > 0 ? u * Math.tan(steer * lock) / base
+				: rate * steer * Math.max(-1, Math.min(1, u / Math.max(1, top * .25)));
+			// Split tire slip between chassis yaw and lateral force. Preserve
+			// slow steering and let the friction ellipse take over at high load.
+			// At steady speed, grip * lateral velocity balances this offset.
+			double offset = 0;
+			if (base > 0 && u > 0 && yaw != 0) {
+				double speedShare = Math.min(1, u * u / Math.max(1, 2 * sideLimit * base));
+				double loadRatio = u * yaw / sideLimit;
+				double rateLimit = .22 * recovery;
+				double slipRate = Math.max(-rateLimit, Math.min(rateLimit, .8 * speedShare * yaw));
+				offset = .5 * slipRate / (1 + 2 * loadRatio * loadRatio);
+			}
+			double demand = u * (yaw - offset) - recovery * v;
+			// A held brake becomes reverse drive only after crossing rest.
+			boolean braking = command * u < 0;
+			pedal = braking && brake > 0 ? command * brake : motor;
+			int channel = braking ? 1 : 0;
+			double capacity = braking ? brakeCapacity : driveCapacity;
+			// Rolling branch: static traction takes the request up to the peak.
+			// Beyond it, integrate excess wheel speed with equivalent inertia and
+			// a rev limiter. A regularized denominator also works at standstill.
+			double direction = pedal < 0 ? -1 : 1;
+			double request = Math.abs(pedal);
+			double scale = Math.max(12, Math.abs(u));
+			double peak = .12, residual = .75;
+			active = control && !braking && request > 0 && (request > capacity || Math.abs(excess) > peak * scale);
+			if (active) request = Math.min(request, capacity);
+			if (excess * pedal <= 0 || (active && Math.abs(excess) > peak * scale)) excess *= Math.exp(-32 * h);
+			double over = Math.max(0, Math.abs(excess) / scale - peak);
+			double mu = residual + (1 - residual) / (1 + 5 * over);
+			double transmitted = Math.min(request, capacity * mu);
+			if (request > capacity || (over > 0 && request > transmitted)) {
+				excess += direction * (request - transmitted) * h * 3;
+			} else {
+				double equilibrium = direction * peak * scale * request / Math.max(.001, capacity);
+				excess += (equilibrium - excess) * slipBlend;
+			}
+			double margin = braking ? Math.abs(u) : Math.max(0, top - Math.abs(u));
+			excess = Math.max(-margin, Math.min(margin, excess));
+			// Equal quarter loads. Project each requested pair onto its own
+			// friction ellipse before summing force and moment about the center.
+			double ay = 0, moment = 0;
+			ax = 0;
+			usage = 0;
+			for (int k = 0; k < 16; k += 4) {
+				double cx = w == null ? driveLimit : wheel[k + channel];
+				double cy = w == null ? sideLimit : wheel[k + 2];
+				double dragAtWheel = w == null ? rolling : wheel[k + 3];
+				double x = capacity > 0 ? direction * transmitted * cx / capacity : 0;
+				double y = cy > 0 ? demand : 0;
+				double load = Math.hypot(cx > 0 ? x / cx : 0, cy > 0 ? y / cy : 0);
+				double factor = 1 / Math.max(1, load);
+				x *= factor;
+				y *= factor;
+				usage += .25 * Math.min(1, load);
+				ax += .25 * x;
+				ay += .25 * y;
+				moment += ((k & 4) == 0 ? .35 : -.35) * (x - dragAtWheel * u)
+					+ (k < 8 ? .5 : -.5) * y;
+			}
+			// Resolve a brake-to-reverse crossing with the remaining fraction.
+			double next = u + ax * h;
+			if (braking && u * next < 0) {
+				double rest = h + u / ax;
+				double reverse = driveLimit;
+				if (w != null) reverse *= .25 * (w[0] + w[4] + w[8] + w[12]);
+				double ratio = Math.min(1, Math.abs(ay / sideLimit));
+				next = direction * Math.min(Math.abs(motor), reverse) * rest * Math.sqrt(1 - ratio * ratio);
+				excess = 0;
+			}
+			// Cornering can reduce delivered torque even below the straight-line
+			// limit. TCS also suppresses the resulting wheel overspeed here.
+			if (control && !braking && request > Math.abs(ax) + 1e-6) active = true;
+			if (!braking && !control && request > Math.abs(ax) && capacity >= request) {
+				excess += direction * (request - Math.abs(ax)) * h * 3;
+				excess = Math.max(-margin, Math.min(margin, excess));
+			}
+			u = Math.max(-top * .4, next * rollingFactor);
+			// Rotate momentum rather than adding centripetal energy. A sideways
+			// impact at rest instead dissipates lateral speed through friction.
+			speed = Math.hypot(u, v);
+			double turn = 0;
+			if (Math.abs(u) > .001 && speed > .001) {
+				turn = Math.min(1, Math.abs(u) / Math.max(.001, Math.abs(ay * h))) * ay * h / speed * (u < 0 ? -1 : 1);
+				if (yaw == 0 && Math.abs(turn) > Math.abs(Math.atan2(v, Math.abs(u)))) turn = Math.atan2(-v, Math.abs(u)) * (u < 0 ? -1 : 1);
+			} else {
+				v += Math.max(-Math.abs(v), Math.min(Math.abs(v), ay * h));
+			}
+			double supported = Math.abs(demand) > .001 ? Math.min(1, Math.abs(ay / demand)) : 1;
+			yawBias = base > 0 ? Math.max(-5, Math.min(5, (yawBias + moment * h / base) / (1 + (1.1 + recovery) * h))) : 0;
+			double body = ((yaw + offset) * Math.sqrt(supported) + yawBias) * h;
+			heading += body;
+			double delta = body - turn;
+			double old = u;
+			u = u * Math.cos(delta) + v * Math.sin(delta);
+			v = v * Math.cos(delta) - old * Math.sin(delta);
+			speed = Math.hypot(u, v);
+			if (speed > top) {
+				u *= top / speed;
+				v *= top / speed;
+			}
+			u = Math.max(-top * .4, u);
+		}
+		excess = Math.max(-top - u, Math.min(top - u, excess));
+		slip = Math.min(1, Math.abs(excess) / Math.max(12, Math.abs(u)));
+		spinning = slip > .125 && excess * pedal > 0 && pedal * u >= 0;
+		d.yawBias = yawBias;
+		d.excess = excess;
+		d.forwardSpeed = (float)u;
+		d.lateralSpeed = (float)v;
+		d.wheelSpeed = (float)(u + excess);
+		d.wheelSlip = (float)slip;
+		d.driftAngle = (float)(Math.atan2(v, Math.max(.001, Math.abs(u))) * 180 / Math.PI);
+		d.tractionUsage = (float)usage;
+		d.effectiveAcceleration = (float)ax;
+		d.actualSteering = (float)steer;
+		d.wheelSpinning = spinning;
+		d.tractionControlActive = active;
+		fx = Math.sin(heading);
+		fy = -Math.cos(heading);
+		rotation = (float)(heading * 180 / Math.PI);
+		velocityX = (float)(fx * u - fy * v);
+		velocityY = (float)(fy * u + fx * v);
+		driveX += (float)(fx * ax);
+		driveY += (float)(fy * ax);
+		driveTolerance += (float)Math.abs(ax);
+
+		float[] gears = gearSpeeds;
+		if (gears != null) updateGears((float)u, gears);
+		float threshold = skidThreshold > 0 ? skidThreshold : Math.max(.001f, maxSpeed * .2f);
+		drifting = Math.abs(v) > threshold;
+		if (skidMarks) emitSkidMarks((float)fx, (float)fy, (float)-fy, (float)fx,
+				spinning ? threshold * 2 : (float)v, threshold);
+	}
+
 	/**
 	 * Arcade top-down car model. Velocity is split into forward and lateral
 	 * components along the car's heading; the engine accelerates forward,
@@ -805,6 +1015,12 @@ public class Sprite
 	 */
 	private void updateCar(float dt)
 	{
+		Dynamics dynamic = dynamics;
+		if (dynamic != null) {
+			contactYaw = 0;
+			updateDynamicCar(dt, dynamic);
+			return;
+		}
 		double rad = Math.toRadians(rotation);
 		float fwdX = (float) Math.sin(rad);
 		float fwdY = -(float) Math.cos(rad);
@@ -972,7 +1188,7 @@ public class Sprite
 							   float vLateral, float threshold)
 	{
 		Scene sc = scene;
-		if (!drifting || sc == null) {
+		if ((!drifting && Math.abs(vLateral) <= threshold) || sc == null) {
 			skidActive = false; // break the ribbon so no segment bridges the gap
 			return;
 		}
