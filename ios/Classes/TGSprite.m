@@ -63,6 +63,7 @@ static const NSTimeInterval TGImpactTimeEpsilon = 1e-9;
 
 	// Active tweens, guarded by @synchronized(_tweens)
 	NSMutableArray<TGTween *> *_tweens;
+	atomic_bool _tweensActive;
 
 	// Physical-impact gates (render thread only; allocated on first contact).
 	NSMapTable<TGSprite *, TGImpactGate *> *_impactGates;
@@ -113,6 +114,7 @@ static const NSTimeInterval TGImpactTimeEpsilon = 1e-9;
 		_animations = [NSMutableDictionary dictionary];
 		_animationQueue = [NSMutableArray array];
 		_tweens = [NSMutableArray array];
+		atomic_init(&_tweensActive, false);
 		atomic_init(&_animationActive, false);
 		atomic_init(&_impactGatesStale, false);
 	}
@@ -282,6 +284,7 @@ static const NSTimeInterval TGImpactTimeEpsilon = 1e-9;
 	[tween captureStartValues:self];
 	@synchronized (_tweens) {
 		[_tweens addObject:tween];
+		atomic_store_explicit(&_tweensActive, true, memory_order_release);
 	}
 }
 
@@ -289,6 +292,7 @@ static const NSTimeInterval TGImpactTimeEpsilon = 1e-9;
 {
 	@synchronized (_tweens) {
 		[_tweens removeAllObjects];
+		atomic_store_explicit(&_tweensActive, false, memory_order_release);
 	}
 }
 
@@ -300,12 +304,25 @@ static const NSTimeInterval TGImpactTimeEpsilon = 1e-9;
 				return t.toX != nil || t.toY != nil;
 			}];
 		[_tweens removeObjectsAtIndexes:positionTweens];
+		atomic_store_explicit(&_tweensActive, _tweens.count != 0, memory_order_release);
 	}
 }
 
 - (void)update:(float)dt
 {
 	_driveX = _driveY = _driveTolerance = 0.0f;
+	// Check each tick so a new path, tween or force wakes the sprite immediately.
+	// A disabled idle effect still needs one update to unwind its last offset.
+	if (!self.carMode && self.velocityX == 0 && self.velocityY == 0 && self.angularVelocity == 0
+			&& self.thrust == 0 && self.gravity == 0 && self.gravityX == 0 && self.wrapShift == 0
+			&& !self.path && self.flashRemaining <= 0
+			&& !atomic_load_explicit(&_animationActive, memory_order_acquire)
+			&& !atomic_load_explicit(&_tweensActive, memory_order_acquire)
+			&& !self.idleAnimation && _idleAppliedRot == 0 && _idleAppliedX == 0 && _idleAppliedY == 0) {
+		_contactYaw = 0;
+		self.frameAccelX = self.frameAccelY = self.frameDeltaX = self.frameDeltaY = 0;
+		return;
+	}
 	float startX = self.x;
 	float startY = self.y;
 	float startVelocityX = self.velocityX;
@@ -825,6 +842,8 @@ static double TGCorneringTraction(double load)
 
 - (void)updateTweens:(float)dt
 {
+	// Writers publish under the same lock. Idle sprites need no monitor.
+	if (!atomic_load_explicit(&_tweensActive, memory_order_acquire)) return;
 	// Ticked in place under the lock — copying the array here would
 	// allocate every frame for every animating sprite (the Android twin
 	// iterates its COW list without copying). Tween updates only write
@@ -841,6 +860,9 @@ static double TGCorneringTraction(double load)
 			} else {
 				i++;
 			}
+		}
+		if (_tweens.count == 0) {
+			atomic_store_explicit(&_tweensActive, false, memory_order_release);
 		}
 	}
 	if (finishedCount > 0) {
