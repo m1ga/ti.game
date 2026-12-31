@@ -265,6 +265,12 @@ public class SpriteProxy extends KrollProxy implements Sprite.SpriteEventListene
 			sprite.impactThreshold = Math.max(0f,
 				TiConvert.toFloat(options.get("impactThreshold"), 40f));
 		}
+		if (options.containsKey("carPhysics")) setCarPhysics(String.valueOf(options.get("carPhysics")));
+		if (options.containsKey("maxLongitudinalAcceleration")) setMaxLongitudinalAcceleration(options.get("maxLongitudinalAcceleration"));
+		if (options.containsKey("brakePower")) setBrakePower(options.get("brakePower"));
+		if (options.containsKey("steeringResponse")) setSteeringResponse(options.get("steeringResponse"));
+		if (options.containsKey("tractionControl")) setTractionControl(TiConvert.toBoolean(options.get("tractionControl"), false));
+		if (options.containsKey("counterSteerAssist")) setCounterSteerAssist(options.get("counterSteerAssist"));
 		if (options.containsKey("carMode")) {
 			sprite.carMode = TiConvert.toBoolean(options.get("carMode"), false);
 		}
@@ -1020,6 +1026,157 @@ public class SpriteProxy extends KrollProxy implements Sprite.SpriteEventListene
 	// --- Car physics (top-down driving) -----------------------------------
 
 	@Kroll.getProperty
+	public String getCarPhysics()
+	{
+		return sprite.dynamics == null ? "classic" : "dynamic";
+	}
+
+	@Kroll.setProperty
+	public void setCarPhysics(String value)
+	{
+		if ("dynamic".equals(value) && sprite.dynamics == null) sprite.dynamics = new Sprite.Dynamics();
+		if ("classic".equals(value)) sprite.dynamics = null;
+	}
+
+	@Kroll.getProperty
+	public float getMaxLongitudinalAcceleration()
+	{
+		return sprite.maxLongitudinalAcceleration;
+	}
+
+	@Kroll.setProperty
+	public void setMaxLongitudinalAcceleration(Object value)
+	{
+		if (!(value instanceof Number)) return;
+		float n = ((Number)value).floatValue();
+		if (Float.isFinite(n) && n >= 0) sprite.maxLongitudinalAcceleration = n;
+	}
+
+	@Kroll.getProperty
+	public float getBrakePower()
+	{
+		return sprite.brakePower;
+	}
+
+	@Kroll.setProperty
+	public void setBrakePower(Object value)
+	{
+		if (!(value instanceof Number)) return;
+		float n = ((Number)value).floatValue();
+		if (Float.isFinite(n) && n >= 0) sprite.brakePower = n;
+	}
+
+	@Kroll.getProperty
+	public float getSteeringResponse()
+	{
+		return sprite.steeringResponse;
+	}
+
+	@Kroll.setProperty
+	public void setSteeringResponse(Object value)
+	{
+		if (!(value instanceof Number)) return;
+		float n = ((Number)value).floatValue();
+		if (Float.isFinite(n) && n >= 0) sprite.steeringResponse = n;
+	}
+
+	@Kroll.getProperty
+	public boolean getTractionControl()
+	{
+		return sprite.tractionControl;
+	}
+
+	@Kroll.setProperty
+	public void setTractionControl(boolean value)
+	{
+		sprite.tractionControl = value;
+	}
+
+	@Kroll.getProperty
+	public float getCounterSteerAssist()
+	{
+		return sprite.counterSteerAssist;
+	}
+
+	@Kroll.setProperty
+	public void setCounterSteerAssist(Object value)
+	{
+		if (!(value instanceof Number)) return;
+		float n = ((Number)value).floatValue();
+		if (Float.isFinite(n) && n >= 0 && n <= 1) sprite.counterSteerAssist = n;
+	}
+
+	@Kroll.getProperty
+	public float getForwardSpeed()
+	{
+		Sprite.Dynamics d = sprite.dynamics;
+		return sprite.carMode && d != null ? d.forwardSpeed : 0;
+	}
+
+	@Kroll.getProperty
+	public float getLateralSpeed()
+	{
+		Sprite.Dynamics d = sprite.dynamics;
+		return sprite.carMode && d != null ? d.lateralSpeed : 0;
+	}
+
+	@Kroll.getProperty
+	public float getWheelSpeed()
+	{
+		Sprite.Dynamics d = sprite.dynamics;
+		return sprite.carMode && d != null ? d.wheelSpeed : 0;
+	}
+
+	@Kroll.getProperty
+	public float getWheelSlip()
+	{
+		Sprite.Dynamics d = sprite.dynamics;
+		return sprite.carMode && d != null ? d.wheelSlip : 0;
+	}
+
+	@Kroll.getProperty
+	public float getDriftAngle()
+	{
+		Sprite.Dynamics d = sprite.dynamics;
+		return sprite.carMode && d != null ? d.driftAngle : 0;
+	}
+
+	@Kroll.getProperty
+	public float getTractionUsage()
+	{
+		Sprite.Dynamics d = sprite.dynamics;
+		return sprite.carMode && d != null ? d.tractionUsage : 0;
+	}
+
+	@Kroll.getProperty
+	public float getEffectiveAcceleration()
+	{
+		Sprite.Dynamics d = sprite.dynamics;
+		return sprite.carMode && d != null ? d.effectiveAcceleration : 0;
+	}
+
+	@Kroll.getProperty
+	public float getActualSteering()
+	{
+		Sprite.Dynamics d = sprite.dynamics;
+		return sprite.carMode && d != null ? d.actualSteering : 0;
+	}
+
+	@Kroll.getProperty
+	public boolean getWheelSpinning()
+	{
+		Sprite.Dynamics d = sprite.dynamics;
+		return sprite.carMode && d != null ? d.wheelSpinning : false;
+	}
+
+	@Kroll.getProperty
+	public boolean getTractionControlActive()
+	{
+		Sprite.Dynamics d = sprite.dynamics;
+		return sprite.carMode && d != null ? d.tractionControlActive : false;
+	}
+
+	@Kroll.getProperty
 	public boolean getCarMode()
 	{
 		return sprite.carMode;
@@ -1030,6 +1187,7 @@ public class SpriteProxy extends KrollProxy implements Sprite.SpriteEventListene
 	{
 		sprite.carMode = value;
 		if (!value) {
+			if (sprite.dynamics != null) sprite.dynamics = new Sprite.Dynamics();
 			sprite.gear = 0;
 			sprite.engineRpm = sprite.gearSpeeds == null ? 0 : 900;
 		}

@@ -16,11 +16,12 @@
 
 var Game = require('ti.game');
 
-module.exports = function () {
+module.exports = function (physics) {
 
+	var dynamic = physics === 'dynamic';
 	var win = Ti.UI.createWindow({
 		backgroundColor: '#000',
-		title: 'Racing',
+		title: dynamic ? L('demo_racing_dynamic') : L('demo_racing'),
 		theme: 'Theme.Titanium.DayNight'
 	});
 	var gameView = Game.createGameView({
@@ -142,6 +143,9 @@ module.exports = function () {
 			zIndex: 10,
 			hitboxScale: 0.75,
 			carMode: true,
+			carPhysics: dynamic ? 'dynamic' : 'classic',
+			maxLongitudinalAcceleration: MAX_SPEED,
+			brakePower: MAX_SPEED * 0.9,
 			enginePower: MAX_SPEED * 1.1,
 			maxSpeed: MAX_SPEED,
 			gearSpeeds: [0.32, 0.50, 0.68, 0.84, 1.15].map(function (ratio) {
@@ -160,7 +164,9 @@ module.exports = function () {
 		gameView.add(car);
 
 		var timer = gameView.every(100, function () {
-			gauge.text = String.format(L('ra_gear'), car.gear, car.engineRpm);
+			gauge.text = dynamic
+				? String.format(L('ra_gear_slip'), car.gear, car.engineRpm, Math.round(car.wheelSlip * 100))
+				: String.format(L('ra_gear'), car.gear, car.engineRpm);
 		});
 		win.addEventListener('close', function () {
 			gameView.cancelTimer(timer);
@@ -194,6 +200,13 @@ module.exports = function () {
 
 		// --- Controls: steering left, pedals right -----------------------
 
+		// Keep steering and braking separate on narrow phones. Allow three
+		// 8 dp gaps and two 8 dp margins before reducing the control diameter.
+		var controlWidth = W / density;
+		var diameter = Math.min(80, Math.floor((controlWidth - 40) / 4));
+		var inset = Math.min(24, Math.floor((controlWidth - 4 * diameter - 24) / 2));
+		var inner = inset + diameter + 8;
+
 		function makeButton(title, position, fontSize) {
 			var button = Ti.UI.createLabel({
 				text: title,
@@ -201,9 +214,9 @@ module.exports = function () {
 				color: '#fff',
 				font: { fontSize: fontSize || 30, fontWeight: 'bold' },
 				backgroundColor: '#59000000',
-				borderRadius: 40,
-				width: '80dp',
-				height: '80dp',
+				borderRadius: diameter / 2,
+				width: diameter + 'dp',
+				height: diameter + 'dp',
 				bottom: '24dp'
 			});
 			button.addEventListener('touchstart', function () {
@@ -227,10 +240,10 @@ module.exports = function () {
 			});
 		}
 
-		var leftButton = makeButton('◀', { left: '24dp' });
-		var rightButton = makeButton('▶', { left: '112dp' });
-		var brakeButton = makeButton('BRK', { right: '112dp' }, 20);
-		var gasButton = makeButton('GAS', { right: '24dp' }, 20);
+		var leftButton = makeButton('◀', { left: inset + 'dp' });
+		var rightButton = makeButton('▶', { left: inner + 'dp' });
+		var brakeButton = makeButton('BRK', { right: inner + 'dp' }, 20);
+		var gasButton = makeButton('GAS', { right: inset + 'dp' }, 20);
 
 		bindHold(leftButton, function () {
 			car.steering = -1;

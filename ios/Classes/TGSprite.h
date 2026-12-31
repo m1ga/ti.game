@@ -4,6 +4,22 @@
 #import <Foundation/Foundation.h>
 #import "TGSpriteBatch.h" // TGBlendMode
 
+@interface TGCarDynamics : NSObject {
+@public
+	double excess, yawBias;
+}
+@property (atomic, assign) float forwardSpeed;
+@property (atomic, assign) float lateralSpeed;
+@property (atomic, assign) float wheelSpeed;
+@property (atomic, assign) float wheelSlip;
+@property (atomic, assign) float driftAngle;
+@property (atomic, assign) float tractionUsage;
+@property (atomic, assign) float effectiveAcceleration;
+@property (atomic, assign) float actualSteering;
+@property (atomic, assign) BOOL wheelSpinning;
+@property (atomic, assign) BOOL tractionControlActive;
+@end
+
 @class TGAnimation;
 @class TGPath;
 @class TGScene;
@@ -338,6 +354,12 @@ typedef NS_ENUM(int, TGSolidMode) {
 						 scene:(TGScene *)scene;
 
 // Top-down car physics (carMode = YES)
+@property (atomic, strong) TGCarDynamics *dynamics;
+@property (atomic, assign) float maxLongitudinalAcceleration;
+@property (atomic, assign) float brakePower;
+@property (atomic, assign) float steeringResponse;
+@property (atomic, assign) BOOL tractionControl;
+@property (atomic, assign) float counterSteerAssist;
 @property (atomic, assign) BOOL carMode;
 @property (atomic, copy) NSArray<NSNumber *> *wheelContacts;
 @property (nonatomic, assign) float contactYaw;

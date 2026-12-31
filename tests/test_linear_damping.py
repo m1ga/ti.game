@@ -176,6 +176,22 @@ int main(void){@autoreleasepool {
 """
 
 
+# Compile the native dynamic branch alongside the original car fixtures.
+engine = 'android/src/ti/game/engine/Sprite.java'
+apple = 'ios/Classes/TGSprite.m'
+def region(file, start, end):
+    code = (ROOT / file).read_text()
+    return code[code.index(start):code.index(end, code.index(start))]
+
+JAVA = JAVA.replace(' UPDATE', region(engine, 'public static final class Dynamics', 'public volatile boolean carMode') +
+                    method(engine, 'private void updateDynamicCar(') + '\n UPDATE')
+header = 'ios/Classes/TGSprite.h'
+OBJC = OBJC.replace('@interface TGSprite:', region(header, '@interface TGCarDynamics', '@end') +
+                    '@end\n@implementation TGCarDynamics\n@end\n@interface TGSprite:').replace(
+    'FLOATS', region(header, '@property (atomic, strong) TGCarDynamics', '@property (atomic, assign) BOOL carMode') + 'FLOATS'
+).replace('UPDATE', method(apple, '- (void)updateDynamicCar:') + '\nUPDATE')
+
+
 def run(java_template=JAVA, objc_template=OBJC):
     failures = []
     with tempfile.TemporaryDirectory(prefix='ti-game-damping-') as directory:

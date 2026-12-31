@@ -8,6 +8,7 @@
 //   For split traction in Racing, assign car.wheelContacts after creation:
 //   [1,1,1,0.52, 0.6,0.5,0.65,1, 1,1,1,0.52, 0.6,0.5,0.65,1] (right wheels on dirt).
 //   Racing: pixel top-down racer with wheelbase steering, a lateral acceleration limit, pixel snapping, drifting, gears, RPM, checkpoints and laps
+//   Racing (Dynamic): the same course and controls with dynamic tire forces and a wheel slip readout
 //   Racing (Advanced): wheel profiles, per-tire surfaces, suspension damage, tire smoke and turbo
 //   Cards: select three cards from your hand and play them to the middle
 //   Asteroids: turn/thrust/shoot — Newtonian flight with screen wrapping
@@ -211,6 +212,7 @@ addSection(L('examples_arcade'), [
 ]);
 
 addSection(L('examples_racing'), [
+	{ title: L('demo_racing_dynamic'), start: function () { require('/racing')('dynamic'); } },
 	{ title: L('demo_racing'), start: require('/racing') },
 	{ title: L('ra_title'), start: require('/racing-advanced') }
 ]);
