@@ -704,6 +704,58 @@ static void *NativeIvar(id object, const char *name)
 		dispatch_sync(dispatch_get_main_queue(), cleanup);
 }
 
+- (void)testWrappingAndAttachmentPasses
+{
+	for (NSNumber *childFirst in @[@NO, @YES]) {
+		TGScene *scene = [TGScene new];
+		TGSprite *body = [TGSprite new], *child = [TGSprite new], *tag = [TGSprite new];
+		body.x = 30;
+		body.opacity = child.opacity = .5f;
+		body.zIndex = childFirst.boolValue ? 1 : -1;
+		tag.zIndex = -body.zIndex;
+		body.linearDamping = child.linearDamping = 1;
+		body.velocityX = child.velocityY = 2;
+		child.attachTarget = body;
+		child.attachOffsetX = 4;
+		tag.attachTarget = child;
+		tag.attachOffsetY = 7;
+		body.collisionGroup = tag.collisionGroup = @"body";
+		[scene add:body];
+		[scene add:child];
+		[scene add:tag];
+		[scene update:1.f / 60];
+		XCTAssertEqual(body.taggedIndex, childFirst.boolValue ? 1 : 0);
+		XCTAssertEqual(tag.taggedIndex, childFirst.boolValue ? 0 : 1);
+		XCTAssertEqual(body.velocityX, 0);
+		XCTAssertEqual(child.velocityY, 0);
+		XCTAssertEqual(tag.x, body.x + 4);
+		XCTAssertEqual(tag.y, body.y + 7);
+		XCTAssertEqual([tag effectiveOpacity], .25f);
+
+		tag.dragged = YES;
+		tag.x = 90;
+		body.opacity = .25f;
+		body.visible = NO;
+		[scene update:1.f / 60];
+		XCTAssertEqual(tag.taggedIndex, 0);
+		XCTAssertEqual(tag.x, 90);
+		XCTAssertEqual([tag effectiveOpacity], .125f);
+
+		scene.worldWidth = scene.worldHeight = 100;
+		body.visible = YES;
+		body.wrapAround = YES;
+		body.width = body.height = 10;
+		body.x = 107;
+		body.y = -7;
+		tag.dragged = NO;
+		[scene update:1.f / 60];
+		XCTAssertEqual(body.x, -5);
+		XCTAssertEqual(body.y, 105);
+		XCTAssertEqual(tag.x, body.x + 4);
+		XCTAssertEqual(tag.y, body.y + 7);
+	}
+}
+
 - (void)testMotionCopyCanMoveBetweenScenes
 {
 	TGScene *first = [TGScene new], *second = [TGScene new];

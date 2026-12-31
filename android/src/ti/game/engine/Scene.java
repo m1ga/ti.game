@@ -1544,22 +1544,10 @@ public class Scene
 		}
 		skidTrail.update(dt);
 		updateTimers(dt);
-		wrapSprites(list);
-		// Only tagged, visible sprites can be hit or block anything — the
-		// inner collision loops scan this list instead of the whole scene
-		tagged.clear();
-		for (int i = 0, n = list.size(); i < n; i++) {
-			Sprite s = list.get(i);
-			if (s.collisionGroup != null && s.visible) {
-				tagged.add(s);
-			}
-		}
+		wrapAndCollectTagged(list);
 		broadphase.rebuild(tagged, worldWrapWidth());
 		resolveSolids(list, tileLayersSnapshot());
-		for (Sprite s : list) {
-			s.finishDamping();
-		}
-		applyAttachments(list);
+		finishMotionAndAttachments(list);
 		normalizeWrappedSprites(list);
 		checkCollisions(list);
 		if (dt > 0 && track != null) {
@@ -1775,16 +1763,20 @@ public class Scene
 		shakeOffsetY = shakeStrength * falloff * (float) Math.sin(shakeTime * 83f + 1.3f);
 	}
 
-	/** Asteroids-style edge wrap: leaving one side re-enters the opposite. */
-	private void wrapSprites(List<Sprite> list)
+	/** Collect collision candidates in scene order during the edge-wrap pass. */
+	private void wrapAndCollectTagged(List<Sprite> list)
 	{
 		float w = worldWidth;
 		float h = worldHeight;
-		if ((w <= 0f || h <= 0f) && !worldWrapXEnabled) {
-			return;
-		}
-		for (Sprite s : list) {
-			if (worldWrapXEnabled && s.wrapWorldX && !s.screenFixed) {
+		boolean worldWrap = worldWrapXEnabled;
+		boolean wrap = worldWrap || (w > 0f && h > 0f);
+		tagged.clear();
+		for (int i = 0, n = list.size(); i < n; i++) {
+			Sprite s = list.get(i);
+			// The broadphase reads positions only once wrapping is complete.
+			if (s.collisionGroup != null && s.visible) tagged.add(s);
+			if (!wrap) continue;
+			if (worldWrap && s.wrapWorldX && !s.screenFixed) {
 				s.x = normalizeWorldX(s.x);
 				// worldWrapX owns X. wrapAround can still own Y.
 				if (s.wrapAround && h > 0f) {
@@ -2624,9 +2616,11 @@ public class Scene
 	 * (re-applying a parent is harmless, placement is absolute) and the
 	 * depth cap breaks accidental cycles.
 	 */
-	private void applyAttachments(List<Sprite> list)
+	private void finishMotionAndAttachments(List<Sprite> list)
 	{
 		for (Sprite s : list) {
+			// Attachments read pose and opacity. Damping only changes velocity.
+			s.finishDamping();
 			if (s.attachTarget != null) {
 				applyAttachment(s, 0);
 			}
