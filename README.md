@@ -793,8 +793,9 @@ controls how quickly lateral motion settles after you release the wheel.
 Use the same 16 wheelContacts entries in FL, FR, RL, RR order. In dynamic
 mode drive, brake and lateral multiply **capacity**. Rolling resistance
 replaces drag. For example, use [0.78, 0.67, 0.68, 0.64] for each wet patch.
-Four equal loads share one equivalent driven wheel speed. Contact differences
-produce yaw. The model approximates tire slip, with peak grip near 12% slip
+Four equal loads share one equivalent driven wheel speed. With a positive
+wheelbase, contact differences produce yaw. With `wheelbase: 0` (the default),
+contacts change only the tire capacity and the rolling resistance. The model approximates tire slip, with peak grip near 12% slip
 and sliding grip approaching 75%. It omits suspension, drivetrain gearing,
 load transfer and ABS. Speeds are world pixels per second.
 
@@ -1717,7 +1718,7 @@ also accepts later assignments, while Android does not expose a setter.
 | Sheet and touch | `sheet`: `null`; `frame`: `0`; no animations; `tileRepeat`: `false`; `draggable`, `pinchable`, `rotatable`: `false`; `touchEnabled`: `true` |
 | Motion | `velocityX`, `velocityY`, `gravity`, `gravityX`, `linearDamping`, `angularVelocity`, `thrust`, `wrapX`, `wrapShift`: `0`; `maxSpeed`: `500`; `wrapAround`, `wrapWorldX`: `false` |
 | Solids and collision | no groups; wall/ground flags: `false`; `wallSlideSpeed`: `0`; `restitution`: `0`; `impactThreshold`: `40`; `oneWay`: `false`; `carryRiders`: `true`; `solidMode`: `'block'`; hitbox scales: `1`; `hitboxShape`: `'rect'`; `swept`, `debug`: `false` |
-| Car | `carMode`: `false`; `throttle`, `steering`: `0`; `enginePower`: `600`; `turnRate`: `200`; `wheelbase`: `0`; `maxSteeringAngle`: `30`; `maxLateralAcceleration`: `0`; `wheelContacts`: `[]`; `grip`: `4`; `drag`: `0.6`; `skidMarks`: `false`; `skidThreshold`: `0`; `gearSpeeds`: `[]`; `gear`, `engineRpm`: `0` |
+| Car | `carMode`: `false`; `throttle`, `steering`: `0`; `enginePower`: `600`; `turnRate`: `200`; `wheelbase`: `0`; `maxSteeringAngle`: `30`; `maxLateralAcceleration`: `0`; `wheelContacts`: `[]`; `grip`: `4`; `drag`: `0.6`; `skidMarks`: `false`; `skidThreshold`: `0`; `gearSpeeds`: `[]`; `gear`, `engineRpm`: `0`; `carPhysics`: `'classic'`; `brakePower`, `maxLongitudinalAcceleration`: `0`; `steeringResponse`: `90`; `tractionControl`: `false`; `counterSteerAssist`: `0` |
 | Idle and color | `idleAnimation`: `false`; `idleRotation`: `3`; `idleMovement`: `4`; `idleSpeed`: `1`; no tint or glow color; `glowBlur`: `0`; `glowOpacity`: `1`; `blend`: `'normal'` |
 
 #### Transform
@@ -1821,13 +1822,13 @@ See the [optional dynamic tire model](#dynamic-tire-model) for wheel slip, braki
 | `turnRate` | deg/s at full steering and speed (default 200), used when `wheelbase` is zero |
 | `wheelbase` | Distance between axles in world pixels. Positive values enable bicycle steering. Zero (default) restores `turnRate` |
 | `maxSteeringAngle` | Front wheel angle in degrees at full lock, from 0 up to but excluding 90 (default 30) |
-| `maxLateralAcceleration` | Cornering acceleration limit in world px/s² with positive `wheelbase`. Zero (default) disables it. Accepts finite nonnegative numbers at creation or later |
+| `maxLateralAcceleration` | Cornering acceleration limit in world px/s² with positive `wheelbase`. Zero (default) disables it. With `carPhysics: 'dynamic'`, the limit applies at any `wheelbase`, and zero uses 600 px/s². Accepts finite nonnegative numbers at creation or later |
 | `grip` | Lateral friction, 1/s (default 4) — lower = more drift |
 | `drag` | Longitudinal friction, 1/s (default 0.6) |
 | `skidMarks` | Rear tires leave fading marks while drifting |
 | `skidThreshold` | Lateral px/s that counts as drifting; 0 = auto (20% of `maxSpeed`) |
 | `drifting` | true while lateral speed exceeds the threshold (read-only) |
-| `wheelContacts` | With `carMode` and a positive `wheelbase`, supply 16 numbers in groups of four (drive, brake, grip, drag) for front left, front right, rear left and rear right. Assign `[]` to clear. See [Racing (Advanced)](#racing-advanced) for a mixed surface |
+| `wheelContacts` | With `carMode` and a positive `wheelbase`, supply 16 numbers in groups of four (drive, brake, grip, drag) for front left, front right, rear left and rear right. Assign `[]` to clear. With `carPhysics: 'dynamic'`, contacts also apply when `wheelbase` is zero, but they do not turn the car. See [Racing (Advanced)](#racing-advanced) for a mixed surface |
 | `gearSpeeds` | Forward speed at redline for each simulated gear in px/s. An empty array disables the gauges |
 | `gear` | Simulated automatic gear (read-only). Reverse is -1, neutral is 0 and forward gears start at 1 |
 | `engineRpm` | Simulated engine speed in revolutions per minute (read-only). Both gauges read 0 with `carMode` off or no gears configured |
