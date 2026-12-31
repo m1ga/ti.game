@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the renderer's drag selection and EGL transitions against a recording surface."""
+"""Run projection, mask order and drag selection against a recording surface."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -19,11 +19,31 @@ def block(source, signature):
 
 
 JAVA = """
+import java.util.*;
 class DragCheck {
     static class Sprite {
-        boolean visible = true, dragged;
+        boolean visible = true, dragged, screenFixed;
+        float x = 12, y = 16, scaleX = -2, scaleY = 1, anchorX = .5f, anchorY = .5f, glowBlur;
+        float opacity = .75f;
+        Object sheet;
+        int blendMode;
+        int widths, heights, opacities;
+        float drawWidth() { widths++; return 10; }
+        float drawHeight() { heights++; return 8; }
+        float effectiveOpacity() { opacities++; return opacity; }
     }
-    static class Batch { void draw(Sprite s) {} }
+    static class SpriteBatch {
+        static final int BLEND_LIGHT = 4, BLEND_LIT_COVER = 6, BLEND_LIGHT_ACCENT = 7;
+        List<Sprite> seen = new ArrayList<>();
+        int draws, xs, ys;
+        float parallaxX(Sprite s) { xs++; return s.x; }
+        float parallaxY(Sprite s) { ys++; return s.y; }
+        void draw(Sprite s, float x, float y, float w, float h, float opacity) {
+            assert x == s.x && y == s.y && w == 10 && h == 8 && opacity == s.opacity;
+            seen.add(s);
+            draws++;
+        }
+    }
     static class EGLExt {
         static int calls;
         static long last;
@@ -37,12 +57,20 @@ class DragCheck {
     }
     FIELDS
     Object display = new Object(), surface = new Object();
-    Batch batch = new Batch();
-    boolean inView(Sprite s, int l, int t, int r, int b) { return s.visible; }
-    void frame(long now, Sprite... sprites) {
+    SpriteBatch batch = new SpriteBatch();
+    int surfaceWidth = 64, surfaceHeight = 64;
+    void ensureSheetLoaded(Object sheet) {}
+    CULL
+    void frame(long now, Sprite... input) {
+        List<Sprite> sprites = Arrays.asList(input);
         int visibleSprites = 0, left = 0, top = 0, right = 64, bottom = 64;
+        batch.seen.clear();
+        PREPARE
+        if (hasLight) { MASK }
         boolean dragging = false;
-        for (Sprite s : sprites) {
+        int slot = 0;
+        for (int i = 0; i < sprites.size(); i++) {
+            Sprite s = sprites.get(i);
             SELECT
         }
         PRESENT
@@ -52,6 +80,39 @@ class DragCheck {
         Sprite one = new Sprite(), two = new Sprite();
         a.frame(1, one, two);
         assert EGLExt.calls == 0;
+        assert a.batch.draws == 2 && a.batch.xs == 2 && a.batch.ys == 2;
+        assert one.widths == 1 && one.heights == 1 && one.opacities == 1;
+        assert !a.project(one, 100, 100, 164, 164, a.scratch);
+        one.screenFixed = true;
+        assert a.project(one, 100, 100, 164, 164, a.scratch);
+        one.screenFixed = false;
+        one.opacity = 0;
+        assert !a.project(one, 0, 0, 64, 64, a.scratch);
+        one.opacity = .75f;
+        Sprite light = new Sprite(), cover = new Sprite(), accent = new Sprite();
+        light.blendMode = SpriteBatch.BLEND_LIGHT;
+        cover.blendMode = SpriteBatch.BLEND_LIT_COVER;
+        accent.blendMode = SpriteBatch.BLEND_LIGHT_ACCENT;
+        a.frame(1, light, one, cover, accent);
+        assert a.batch.seen.equals(Arrays.asList(light, cover, accent, light, one, cover, accent));
+        for (Sprite s : Arrays.asList(light, cover, accent)) {
+            assert s.widths == 1 && s.heights == 1 && s.opacities == 1;
+        }
+        light.x = 180;
+        light.dragged = true;
+        accent.visible = false;
+        a.frame(1, light, one, cover, accent);
+        assert a.batch.seen.equals(Arrays.asList(one, cover)) && EGLExt.calls == 0;
+        light.x = 12;
+        light.opacity = 0;
+        a.frame(1, light, cover);
+        assert a.batch.seen.equals(Arrays.asList(cover));
+        light.opacity = .75f;
+        light.dragged = false;
+        a.frame(1, cover, light);
+        assert a.batch.seen.equals(Arrays.asList(cover, light, cover, light));
+        a.frame(1, one);
+        assert a.batch.seen.equals(Arrays.asList(one));
         one.dragged = true;
         a.frame(2, one, two);
         assert EGLExt.calls == 1 && EGLExt.last == 2;
@@ -83,15 +144,20 @@ def main():
     code = SOURCE.read_text()
     draw = block(code, 'public void onDrawFrame')
     fields = code[code.index('private static final long AUTO_TIMESTAMP'):code.index('private EGLDisplay display;')]
-    visible = block(draw[draw.index('boolean dragging = false;'):], 'if (inView(s, left, top, right, bottom))')
+    cull = code[code.index('private static final class Projection'):code.index('@Override', code.index('private boolean project('))]
+    prepare = draw[draw.index('boolean hasLight = false;'):draw.index('for (ParticleEmitter e : emitters)')]
+    mask = block(draw, 'for (int i = 0; i < maskCount; i++)')
+    start = draw.index('Projection item = scratch;')
+    visible = draw[start:draw.index('if (item.opacity > 0f)', start)] + block(draw[start:], 'if (item.opacity > 0f)')
     present = block(draw, 'if (surface != null &&')
-    fixture = JAVA.replace('FIELDS', fields).replace('SELECT', visible).replace('PRESENT', present)
+    fixture = JAVA.replace('CULL', cull).replace('FIELDS', fields).replace('SELECT', visible).replace('PRESENT', present)
+    fixture = fixture.replace('PREPARE', prepare).replace('MASK', mask)
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / 'DragCheck.java'
         path.write_text(fixture)
         subprocess.run(['javac', str(path)], check=True)
         subprocess.run(['java', '-ea', '-cp', folder, 'DragCheck'], check=True)
-    print('Android drag presentation checks passed')
+    print('Android projection, mask order and drag presentation checks passed')
 
 
 if __name__ == '__main__':

@@ -74,6 +74,8 @@ NSString *TGBlendModeName(TGBlendMode mode);
 	 travelX:(float)travelX
 	 travelY:(float)travelY; // float[16] each, column-major; travel = camera position + shake
 - (void)draw:(TGSprite *)sprite;
+// Culling already computed the unsnapped position and unscaled dimensions.
+- (void)draw:(TGSprite *)sprite x:(float)x y:(float)y width:(float)w height:(float)h opacity:(float)opacity;
 - (void)setCameraTravelX:(float)x y:(float)y;
 
 /** Circular draw configuration for this frame. */

@@ -8,6 +8,7 @@ import android.opengl.GLES20;
 import android.opengl.GLSurfaceView;
 import android.opengl.Matrix;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import javax.microedition.khronos.egl.EGLConfig;
@@ -148,6 +149,16 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 		}
 	}
 
+	// Reused on the render thread. Indices refer only to this frame's sorted
+	// snapshot. No sprite or texture survives here after it leaves the scene.
+	private static final class Projection
+	{
+		int index;
+		float x, y, width, height, opacity;
+	}
+	private final List<Projection> maskItems = new ArrayList<>();
+	private final Projection scratch = new Projection();
+
 	/**
 	 * View culling: true when any part of the sprite can land inside the
 	 * visible rect. The test uses a bounding circle around the drawn anchor
@@ -159,13 +170,15 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 	 * screenFixed sprites are tested against the surface instead.
 	 * Conservative by design: a false positive only costs a quad.
 	 */
-	private boolean inView(Sprite s, float left, float top, float right, float bottom)
+	private boolean project(Sprite s, float left, float top, float right, float bottom, Projection out)
 	{
-		if (!s.visible || !(s.effectiveOpacity() > 0f)) return false;
-		float w = s.drawWidth() * Math.abs(s.scaleX);
-		float h = s.drawHeight() * Math.abs(s.scaleY);
-		float rx = Math.max(s.anchorX, 1f - s.anchorX) * w;
-		float ry = Math.max(s.anchorY, 1f - s.anchorY) * h;
+		out.opacity = 0f; // A hit in the previous frame must not survive culling.
+		if (!s.visible) return false;
+		float opacity = s.effectiveOpacity();
+		if (!(opacity > 0f)) return false;
+		float w = s.drawWidth(), h = s.drawHeight();
+		float rx = Math.max(s.anchorX, 1f - s.anchorX) * (w * Math.abs(s.scaleX));
+		float ry = Math.max(s.anchorY, 1f - s.anchorY) * (h * Math.abs(s.scaleY));
 		float r = (float) Math.sqrt(rx * rx + ry * ry) + Math.max(0f, s.glowBlur) * 1.5f + 1f;
 		if (s.screenFixed) {
 			left = 0f;
@@ -175,34 +188,23 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 		}
 		float x = batch.parallaxX(s);
 		float y = batch.parallaxY(s);
-		return x + r >= left && x - r <= right && y + r >= top && y - r <= bottom;
+		if (!(x + r >= left && x - r <= right && y + r >= top && y - r <= bottom)) return false;
+		out.x = x;
+		out.y = y;
+		out.width = w;
+		out.height = h;
+		out.opacity = opacity;
+		return true;
+	}
+
+	private void drawProjected(Sprite s, Projection p)
+	{
+		batch.draw(s, p.x, p.y, p.width, p.height, p.opacity);
 	}
 
 	private static boolean isLightSource(int mode)
 	{
 		return mode == SpriteBatch.BLEND_LIGHT || mode == SpriteBatch.BLEND_LIGHT_ACCENT;
-	}
-
-	private boolean lightInView(Sprite s, float left, float top, float right, float bottom)
-	{
-		// This test precedes beginWorld(). The last pass may have been a HUD,
-		// a different camera, or the previous frame's position.
-		if (s.scrollFactor != 1f) {
-			batch.setCameraTravel(scene.cameraX + scene.shakeOffsetX, scene.cameraY + scene.shakeOffsetY);
-		}
-		if (s.wrapWorldX) {
-			batch.setWorldWrapX(scene.worldWrapXEnabled, scene.worldWrapMinX,
-				scene.worldWrapMaxX, left + (right - left) * 0.5f);
-		}
-		return inView(s, left, top, right, bottom);
-	}
-
-	private void beginWorld(float left, float top, float scale, float visibleW)
-	{
-		batch.begin(projection, screenProjection, left, top, scale,
-			scene.cameraX + scene.shakeOffsetX, scene.cameraY + scene.shakeOffsetY);
-		batch.setWorldWrapX(scene.worldWrapXEnabled, scene.worldWrapMinX,
-			scene.worldWrapMaxX, left + visibleW * 0.5f);
 	}
 
 	@Override
@@ -276,12 +278,25 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 		if (measuring) {
 			phaseStart = System.nanoTime();
 		}
+		// The previous pass may have drawn the HUD. Set this camera before
+		// projecting any lights, including wrapped and parallax sprites.
+		float travelX = scene.cameraX + scene.shakeOffsetX;
+		float travelY = scene.cameraY + scene.shakeOffsetY;
+		batch.setCameraTravel(travelX, travelY);
+		batch.setWorldWrapX(scene.worldWrapXEnabled, scene.worldWrapMinX,
+			scene.worldWrapMaxX, left + visibleW * 0.5f);
 		boolean hasLight = false;
-		for (Sprite s : sprites) {
+		int maskCount = 0;
+		for (int i = 0, n = sprites.size(); i < n; i++) {
+			Sprite s = sprites.get(i);
 			ensureSheetLoaded(s.sheet);
-			if (!hasLight && isLightSource(s.blendMode) && lightInView(s, left, top, right, bottom)) {
-				hasLight = true;
-			}
+			int mode = s.blendMode;
+			boolean light = isLightSource(mode);
+			if (!light && mode != SpriteBatch.BLEND_LIT_COVER) continue;
+			if (maskCount == maskItems.size()) maskItems.add(new Projection());
+			Projection item = maskItems.get(maskCount++);
+			item.index = i;
+			if (project(s, left, top, right, bottom, item) && light) hasLight = true;
 		}
 		for (ParticleEmitter e : emitters) {
 			ensureSheetLoaded(e.sheet);
@@ -297,8 +312,6 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 			phaseStart = System.nanoTime();
 		}
 
-		// Camera travel (position + shake, without the zoom-centering term)
-		// — the share of it that parallax sprites give back at draw time
 		int maskCalls = 0, maskSwitches = 0;
 		int mw = (surfaceWidth + 3) / 4, mh = (surfaceHeight + 3) / 4;
 		batch.setLightMask(0, 0, 0);
@@ -306,14 +319,11 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 			GLES20.glViewport(0, 0, mw, mh);
 			GLES20.glClearColor(0, 0, 0, 0);
 			GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
-			beginWorld(left, top, scale, visibleW);
+			batch.begin(projection, screenProjection, left, top, scale, travelX, travelY);
 			batch.maskPass = true;
-			for (Sprite s : sprites) {
-				int mode = s.blendMode;
-				if ((isLightSource(mode) || mode == SpriteBatch.BLEND_LIT_COVER)
-						&& inView(s, left, top, right, bottom)) {
-					batch.draw(s);
-				}
+			for (int i = 0; i < maskCount; i++) {
+				Projection item = maskItems.get(i);
+				if (item.opacity > 0f) drawProjected(sprites.get(item.index), item);
 			}
 			batch.end();
 			batch.maskPass = false;
@@ -323,7 +333,7 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 			GLES20.glViewport(0, 0, surfaceWidth, surfaceHeight);
 			batch.setLightMask(texture, surfaceWidth, surfaceHeight);
 		}
-		beginWorld(left, top, scale, visibleW);
+		batch.begin(projection, screenProjection, left, top, scale, travelX, travelY);
 		// Skid marks slot between background (zIndex <= 0, e.g. the track)
 		// and foreground sprites (the car), so they overlay the road but
 		// stay under whatever drives across them. Emitters merge into the
@@ -336,7 +346,9 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 		int nextLayer = 0;
 		int visibleSprites = 0;
 		boolean dragging = false;
-		for (Sprite s : sprites) {
+		int slot = 0;
+		for (int i = 0, n = sprites.size(); i < n; i++) {
+			Sprite s = sprites.get(i);
 			while (nextLayer < layers.size() && layers.get(nextLayer).zIndex <= s.zIndex) {
 				layers.get(nextLayer++).draw(batch, left, top, right, bottom);
 			}
@@ -350,10 +362,16 @@ public class SceneRenderer implements GLSurfaceView.Renderer
 			while (nextRope < ropes.size() && ropes.get(nextRope).zIndex < s.zIndex) {
 				ropes.get(nextRope++).draw(batch);
 			}
-			if (inView(s, left, top, right, bottom)) {
+			Projection item = scratch;
+			if (slot < maskCount && maskItems.get(slot).index == i) {
+				item = maskItems.get(slot++);
+			} else {
+				project(s, left, top, right, bottom, item);
+			}
+			if (item.opacity > 0f) {
+				drawProjected(s, item);
 				visibleSprites++;
 				dragging |= s.dragged;
-				batch.draw(s);
 			}
 		}
 		if (!trailDrawn) {
