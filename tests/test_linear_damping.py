@@ -64,6 +64,13 @@ public class DampingCheck {
  Sprite released=new Sprite();released.thrust=220;released.linearDamping=1.2f;released.update(1f/120);released.thrust=0;released.update(1f/120);close(released.velocityY,0,"release restores rest cutoff");
  Sprite reverse=new Sprite();reverse.thrust=-100;reverse.linearDamping=1.2f;reverse.update(1f/120);check(reverse.velocityY>0,"negative thrust accelerates");
  Sprite still=new Sprite();still.linearDamping=1.2f;still.update(1f/60);close(still.x,0,"stationary x");close(still.y,0,"stationary y");
+ still.frameDeltaX=8;still.frameDeltaY=-4;still.frameAccelX=20;still.frameAccelY=9;still.contactYaw=12;still.update(.25f);
+ check(still.frameDeltaX==0 && still.frameDeltaY==0 && still.frameAccelX==0 && still.frameAccelY==0 && still.contactYaw==0,"motion state reset on rest");
+ still.angularVelocity=40;still.update(.25f);close(still.rotation,10,"rotation from rest");
+ still.angularVelocity=0;still.flashRemaining=.75f;still.update(.25f);close(still.flashRemaining,.5f,"flash on stationary sprite");
+ still.flashRemaining=0;still.wrapShift=32;still.wrapX=5;still.update(.25f);close(still.x,32,"wrap without velocity");
+ close(still.frameDeltaX,0,"teleport excluded from displacement");
+ still.wrapShift=0;still.velocityX=80;still.update(.25f);close(still.frameDeltaX,14,"velocity restarts motion with damping");
  Sprite cap=new Sprite();cap.velocityX=600;cap.thrust=100;cap.linearDamping=1.2f;cap.update(1f/60);check(Math.hypot(cap.velocityX,cap.velocityY)<=500,"speed cap retained");
 
  Sprite cancelled=new Sprite();cancelled.velocityX=2;cancelled.thrust=30;cancelled.gravity=30;cancelled.linearDamping=1.2f;cancelled.update(1f/60);cancelled.finishDamping();close(cancelled.velocityX,0,"cancelled forces restore cutoff");
@@ -91,6 +98,7 @@ public class DampingCheck {
 OBJC = r"""
 #import <Foundation/Foundation.h>
 #import <math.h>
+#import <stdatomic.h>
 @class TGSprite;
 @protocol TGSpriteEventListener <NSObject>
 - (void)spritePathComplete:(TGSprite *)s;
@@ -108,7 +116,12 @@ OBJC = r"""
 @implementation TGPath
 - (BOOL)advance:(float)dt out:(float *)out{return NO;}
 @end
-@interface TGSprite:NSObject { float _pathOut[3], _driveX, _driveY, _driveTolerance; }
+@interface TGSprite:NSObject {
+ float _pathOut[3], _driveX, _driveY, _driveTolerance;
+ float _idleAppliedRot, _idleAppliedX, _idleAppliedY;
+ atomic_bool _animationActive, _tweensActive;
+}
+@property BOOL idleAnimation;
 FLOATS
 BOOLS
 @property NSInteger wallSide;
@@ -152,6 +165,13 @@ int main(void){@autoreleasepool {
  TGSprite *released=sprite();released.thrust=220;released.linearDamping=1.2f;[released update:1.0f/120];released.thrust=0;[released update:1.0f/120];closeEnough(released.velocityY,0,"release cutoff");
  TGSprite *reverse=sprite();reverse.thrust=-100;reverse.linearDamping=1.2f;[reverse update:1.0f/120];check(reverse.velocityY>0,"negative thrust");
  TGSprite *still=sprite();still.linearDamping=1.2f;[still update:1.0f/60];closeEnough(still.x,0,"stationary x");closeEnough(still.y,0,"stationary y");
+ still.frameDeltaX=8;still.frameDeltaY=-4;still.frameAccelX=20;still.frameAccelY=9;still.contactYaw=12;[still update:.25f];
+ check(still.frameDeltaX==0 && still.frameDeltaY==0 && still.frameAccelX==0 && still.frameAccelY==0 && still.contactYaw==0,"motion state reset on rest");
+ still.angularVelocity=40;[still update:.25f];closeEnough(still.rotation,10,"rotation from rest");
+ still.angularVelocity=0;still.flashRemaining=.75f;[still update:.25f];closeEnough(still.flashRemaining,.5f,"flash on stationary sprite");
+ still.flashRemaining=0;still.wrapShift=32;still.wrapX=5;[still update:.25f];closeEnough(still.x,32,"wrap without velocity");
+ closeEnough(still.frameDeltaX,0,"teleport excluded from displacement");
+ still.wrapShift=0;still.velocityX=80;[still update:.25f];closeEnough(still.frameDeltaX,14,"velocity restarts motion with damping");
  TGSprite *cap=sprite();cap.velocityX=600;cap.thrust=100;cap.linearDamping=1.2f;[cap update:1.0f/60];check(hypotf(cap.velocityX,cap.velocityY)<=500,"speed cap");
  TGSprite *fall=sprite();fall.gravity=3000;fall.maxFallSpeed=200;for(int i=0;i<60;i++)[fall update:1.0f/60];closeEnough(fall.velocityY,200,"maxFallSpeed caps the fall");
  TGSprite *rise=sprite();rise.velocityY=-900;rise.gravity=30;rise.maxFallSpeed=200;[rise update:1.0f/60];closeEnough(rise.velocityY,-899.5f,"maxFallSpeed leaves upward speed alone");

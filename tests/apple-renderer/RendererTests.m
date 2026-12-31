@@ -1,3 +1,4 @@
+#import "TGAnimation.h"
 #import "TGBitmapFont.h"
 #import "TGDebugHud.h"
 #import "TGMetalContext.h"
@@ -15,6 +16,7 @@
 #import "TGTextureManager.h"
 #import "TGTileLayer.h"
 #import "TGTouchController.h"
+#import "TGTween.h"
 #import <QuartzCore/CAMetalLayer.h>
 #import <XCTest/XCTest.h>
 #import <objc/runtime.h>
@@ -69,6 +71,18 @@
 	if (encoded)
 		atomic_fetch_add(&frames, 1);
 	return encoded;
+}
+@end
+
+// Reading x marks entry into motion integration, including its initial snapshot.
+@interface MotionReadProbe : TGSprite
+@property NSUInteger positionReads;
+@end
+@implementation MotionReadProbe
+- (float)x
+{
+	self.positionReads++;
+	return [super x];
 }
 @end
 
@@ -615,6 +629,68 @@ static void *NativeIvar(id object, const char *name)
 	XCTAssertEqualWithAccuracy([_batch parallaxX:sprite], 98, .001);
 	XCTAssertEqualWithAccuracy([_batch parallaxY:sprite], 20, .001);
 	[self finish];
+}
+
+- (void)testStationarySpriteResumesAndUnwinds
+{
+	MotionReadProbe *s = [MotionReadProbe new];
+	[s update:.25f];
+	XCTAssertEqual(s.positionReads, 0u);
+	TGTween *move = [TGTween new];
+	move.toX = @12;
+	move.duration = .5f;
+	[s addTween:move];
+	s.positionReads = 0;
+	[s update:.25f];
+	XCTAssertGreaterThan(s.positionReads, 0u);
+	XCTAssertEqualWithAccuracy(s.frameDeltaX, 6, .001);
+	TGTween *fade = [TGTween new];
+	fade.toOpacity = @0;
+	fade.duration = .25f;
+	[s addTween:fade];
+	[s clearPositionTweens];
+	[s update:.25f];
+	XCTAssertEqualWithAccuracy(s.x, 6, .001);
+	XCTAssertEqualWithAccuracy(s.opacity, 0, .001);
+	XCTAssertEqual(s.frameDeltaX, 0);
+	TGTween *cancelled = [TGTween new];
+	cancelled.toX = @91;
+	cancelled.duration = .25f;
+	[s addTween:cancelled];
+	[s clearTweens];
+	s.positionReads = 0;
+	[s update:.25f];
+	XCTAssertEqual(s.positionReads, 0u);
+	XCTAssertEqualWithAccuracy(s.x, 6, .001);
+	s.idleSpeed = 1;
+	s.idleAnimation = YES;
+	s.idleMovement = 5;
+	[s update:.25f];
+	XCTAssertGreaterThan(fabsf(s.frameDeltaX) + fabsf(s.frameDeltaY), 0);
+	s.idleAnimation = NO;
+	[s update:.25f];
+	XCTAssertEqualWithAccuracy(s.x, 6, .001);
+	XCTAssertEqualWithAccuracy(s.y, 0, .001);
+	[s update:.25f];
+	XCTAssertEqual(s.frameDeltaY, 0);
+	dispatch_sync(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+		TGTween *again = [TGTween new];
+		again.toX = @14;
+		again.duration = .25f;
+		[s addTween:again];
+	});
+	[s update:.25f];
+	XCTAssertEqualWithAccuracy(s.x, 14, .001);
+
+	TGAnimation *anim = [[TGAnimation alloc] initWithName:@"wake" frames:@[@1, @2] fps:8 loop:NO];
+	[s addAnimation:anim named:@"wake"];
+	[s update:.25f];
+	XCTAssertTrue([s play:@"wake"]);
+	[s update:.15f];
+	XCTAssertEqual(s.frame, 2);
+	[s stopAnimation];
+	[s update:.15f];
+	XCTAssertEqual(s.frame, 2);
 }
 
 - (void)testManualPauseSurvivesLifecycleWhileOtherViewKeepsRendering
